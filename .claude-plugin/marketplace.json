@@ -1,0 +1,13 @@
+{
+  "name": "grayt-bridge-local",
+  "owner": { "name": "Pastor Gray" },
+  "metadata": { "description": "Local marketplace for the Grayt Bridge plugin.", "version": "0.6.0" },
+  "plugins": [
+    {
+      "name": "grayt-bridge",
+      "description": "Hand coding and image tasks to a second coding agent on this PC.",
+      "version": "0.6.0",
+      "source": "./"
+    }
+  ]
+}

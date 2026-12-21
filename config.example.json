@@ -1,0 +1,41 @@
+{
+  "allowed_folders": [
+    { "path": "D:\\Code\\MyGame", "network": true, "check_command": "npm test", "asset_preset": "unreal", "protected_paths": ["Config/**", "*.uproject"] }
+  ],
+  "follow_claude_project": true,
+  "max_parallel": 2,
+  "task_timeout_minutes": 60,
+  "stall_minutes": 20,
+
+  "check_command": null,
+  "check_retries": 1,
+  "check_timeout_minutes": 10,
+  "approval_gate": { "efforts": ["xhigh"], "max_minutes": 45, "max_usage_percent": 10 },
+
+  "default_model": null,
+  "default_effort": "medium",
+  "max_effort": null,
+  "default_sandbox": "workspace-write",
+  "default_isolation": "none",
+  "templates": { "review": { "effort": "high" }, "tests": { "effort": "low" } },
+
+  "usage_floor_percent": 5,
+  "usage_warn_percent": 15,
+  "stale_usage_minutes": 180,
+  "keep_task_days": 0,
+
+  "review_required": true,
+  "protected_paths": [".env", "**/*.pem", "**/secrets/**"],
+
+  "memory": { "inject": true, "max_chars": 12000 },
+
+  "image_effort": "low",
+  "default_asset_preset": "default",
+  "image_styles": {
+    "album-cover": "Dark cinematic photoreal art, near-black navy/violet with one saturated accent light, single strong subject, fine film grain, empty dark space for a title, no text."
+  },
+  "asset_presets": {
+    "my-engine": { "images_dir": "art/generated", "naming": "{name_snake}_{nn}" }
+  },
+  "python": "python"
+}
