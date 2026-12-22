@@ -1,8 +1,8 @@
 {
   "name": "grayt-bridge",
   "displayName": "Grayt Bridge",
-  "version": "0.6.0",
-  "description": "Hand coding and image tasks to a second coding agent (OpenAI's agent CLI) on your own PC: background task queue, worktree isolation, shared Claude/agent memory, usage floor, review step, rollback.",
+  "version": "0.6.1",
+  "description": "Hand coding and image tasks to the OpenAI Codex CLI on your own PC: background task queue, worktree isolation, shared Claude/Codex memory, usage floor, review step, rollback.",
   "author": { "name": "Pastor Gray", "url": "https://github.com/Teknix420" },
   "homepage": "https://github.com/Teknix420/grayt-bridge",
   "repository": "https://github.com/Teknix420/grayt-bridge",
@@ -10,6 +10,6 @@
   "supportUrl": "https://github.com/Teknix420/grayt-bridge/issues",
   "license": "MIT",
   "icon": "./.claude-plugin/icon.png",
-  "keywords": ["coding-agent", "delegation", "mcp", "task-queue", "worktree", "images"],
+  "keywords": ["codex", "codex-cli", "openai-codex", "coding-agent", "delegation", "mcp", "task-queue", "worktree", "images"],
   "network": { "hosts": ["chatgpt.com", "api.openai.com", "api.github.com"] }
 }

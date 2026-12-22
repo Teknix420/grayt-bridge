@@ -1,5 +1,5 @@
 ---
-description: Check the Grayt Bridge setup (agent CLI, config, folders, usage, git, Pillow)
+description: Check the Grayt Bridge setup (Codex CLI, config, folders, usage, git, Pillow)
 ---
 
 Call `bridge_selftest` and report each check in a short list, with how to fix any that failed.

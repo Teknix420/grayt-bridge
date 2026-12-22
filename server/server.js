@@ -116,7 +116,7 @@ function brief(t) {
     cwd: t.cwd,
     effort: t.effort,
     ...(t.effort_requested ? { effort_note: `Asked for ${t.effort_requested}; lowered to ${t.effort} by max_effort in config.json.` } : {}),
-    model: t.model || '(agent default)',
+    model: t.model || '(Codex default)',
     sandbox: t.sandbox,
     requested_by: t.requested_by || null,
     parent_task: t.parent_task || null,
@@ -222,7 +222,7 @@ const CHECK_PROPS = {
   check_command: {
     type: 'string',
     description:
-      'Test/lint command to run in the task folder when the agent finishes (e.g. "npm test"). On failure the agent gets one automatic fix-up turn (check_retries in config). Default: the folder\'s check_command from config.',
+      'Test/lint command to run in the task folder when Codex finishes (e.g. "npm test"). On failure Codex gets one automatic fix-up turn (check_retries in config). Default: the folder\'s check_command from config.',
   },
   check: { type: 'boolean', description: 'false skips the check command for this task.' },
 };
@@ -235,15 +235,15 @@ const TOOLS = [
   {
     name: 'bridge_assign',
     description:
-      'Hand a coding task to the bridge agent (OpenAI coding agent, called "the agent" below) running on this PC. Runs in the background; returns a task id at once (or waits up to wait_seconds). Give the agent a self-contained brief: goal, files, constraints, and how to verify. You must review and test what the agent changes before reporting it as done.',
+      'Hand a coding task to the OpenAI Codex CLI ("Codex" below) running on this PC. Runs in the background; returns a task id at once (or waits up to wait_seconds). Give Codex a self-contained brief: goal, files, constraints, and how to verify. You must review and test what Codex changes before reporting it as done.',
     inputSchema: {
       type: 'object',
       properties: {
-        prompt: { type: 'string', description: 'The full task brief for the agent.' },
-        cwd: { type: 'string', description: 'Absolute path of the folder the agent should work in. Omit it to use the project Claude Code has open right now.' },
+        prompt: { type: 'string', description: 'The full task brief for Codex.' },
+        cwd: { type: 'string', description: 'Absolute path of the folder Codex should work in. Omit it to use the project Claude Code has open right now.' },
         title: { type: 'string', description: 'Short label for the task list.' },
         effort: { type: 'string', enum: S.EFFORTS, description: effortDesc },
-        model: { type: 'string', description: 'Optional model override; omit to use the agent\'s configured default.' },
+        model: { type: 'string', description: 'Optional model override; omit to use Codex\'s configured default.' },
         sandbox: {
           type: 'string',
           enum: S.SANDBOXES,
@@ -258,10 +258,10 @@ const TOOLS = [
           type: 'string',
           enum: ['none', 'worktree'],
           description:
-            '"none" (default unless the user set default_isolation): the agent edits cwd directly. "worktree": the agent works in a new git worktree on branch bridge/<task id>, leaving your checkout untouched; merge the branch after review. Needs a git repo with a commit.',
+            '"none" (default unless the user set default_isolation): Codex edits cwd directly. "worktree": Codex works in a new git worktree on branch bridge/<task id>, leaving your checkout untouched; merge the branch after review. Needs a git repo with a commit.',
         },
         include_memory: { type: 'boolean', description: 'Inject shared global + project memory into the brief (default true).' },
-        dry_run: { type: 'boolean', description: 'Read-only: the agent plans the change and reports what it would do, changing nothing.' },
+        dry_run: { type: 'boolean', description: 'Read-only: Codex plans the change and reports what it would do, changing nothing.' },
         requested_by: { type: 'string', description: 'Who is assigning (e.g. thread or project name), for the task list.' },
         wait_seconds: { type: 'number', description: `Optionally block up to this many seconds (max ${MAX_WAIT}) for the task to finish.` },
         ...CHECK_PROPS,
@@ -273,7 +273,7 @@ const TOOLS = [
   {
     name: 'bridge_split',
     description:
-      'Fan one plan out into 2-8 independent agent subtasks that run in parallel, each in its own git worktree and branch from the same commit. When they finish, review each, then call bridge_merge to combine the branches on one integration branch. Only split work whose parts do not depend on each other.',
+      'Fan one plan out into 2-8 independent Codex subtasks that run in parallel, each in its own git worktree and branch from the same commit. When they finish, review each, then call bridge_merge to combine the branches on one integration branch. Only split work whose parts do not depend on each other.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -319,7 +319,7 @@ const TOOLS = [
   {
     name: 'bridge_second_opinion',
     description:
-      'Ask the agent for an independent, read-only review of a diff (by default your uncommitted changes in cwd; or everything since base). The agent reports findings by severity with file:line and a failing scenario. Weigh its findings yourself: it can be wrong.',
+      'Ask Codex for an independent, read-only review of a diff (by default your uncommitted changes in cwd; or everything since base). Codex reports findings by severity with file:line and a failing scenario. Weigh its findings yourself: it can be wrong.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -343,7 +343,7 @@ const TOOLS = [
         task_id: { type: 'string' },
         group: { type: 'string', description: 'A merged bridge_split group: opens a PR from its integration branch.' },
         title: { type: 'string' },
-        body: { type: 'string', description: 'PR description. Default: the agent\'s report and your review notes.' },
+        body: { type: 'string', description: 'PR description. Default: Codex\'s report and your review notes.' },
         base: { type: 'string', description: 'Branch to merge into. Default: the remote\'s default branch.' },
         remote: { type: 'string', description: 'Default origin.' },
         draft: { type: 'boolean' },
@@ -354,7 +354,7 @@ const TOOLS = [
   {
     name: 'bridge_estimate',
     description:
-      'Estimate time, tokens and share of agent usage for a task (or a split into several), from this PC\'s past tasks of the same effort, and say whether the approval gate will ask for the user\'s OK.',
+      'Estimate time, tokens and share of Codex usage for a task (or a split into several), from this PC\'s past tasks of the same effort, and say whether the approval gate will ask for the user\'s OK.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -373,7 +373,7 @@ const TOOLS = [
   {
     name: 'bridge_image',
     description:
-      'Have the agent generate images with its built-in image model. Grayt Bridge saves them into the project (asset preset folder or out_dir), names them, optionally resizes them, and logs each prompt in _bridge_images.jsonl next to them. Look at every image before using it.',
+      'Have Codex generate images with its built-in image model. Grayt Bridge saves them into the project (asset preset folder or out_dir), names them, optionally resizes them, and logs each prompt in _bridge_images.jsonl next to them. Look at every image before using it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -386,7 +386,7 @@ const TOOLS = [
         out_dir: { type: 'string', description: 'Override the output folder (relative to the project root, or absolute).' },
         target_size: { type: 'string', description: 'Resize after generation, e.g. "3000x3000" (needs Python + Pillow).' },
         fit: { type: 'string', enum: ['cover', 'contain', 'stretch'], description: 'How to resize (default cover = crop to fill).' },
-        reference_images: { type: 'array', items: { type: 'string' }, description: 'Image paths the agent should use as reference.' },
+        reference_images: { type: 'array', items: { type: 'string' }, description: 'Image paths Codex should use as reference.' },
         variation_of: { type: 'string', description: 'Path of an existing image to make variations of.' },
         effort: { type: 'string', enum: S.EFFORTS },
         title: { type: 'string' },
@@ -399,24 +399,24 @@ const TOOLS = [
   {
     name: 'bridge_rollback',
     description:
-      'Undo a finished agent task by restoring the folder to the snapshot taken just before it ran (files it added are removed). Refuses if later agent tasks changed the same repo, unless force is true.',
+      'Undo a finished Codex task by restoring the folder to the snapshot taken just before it ran (files it added are removed). Refuses if later Codex tasks changed the same repo, unless force is true.',
     inputSchema: { type: 'object', properties: { task_id: { type: 'string' }, force: { type: 'boolean' } }, required: ['task_id'] },
   },
   {
     name: 'bridge_limits',
     description:
-      'The agent\'s remaining usage allowance (percent left, reset time) and whether new tasks may start. New tasks are refused under the configured floor (default 5%). Check this before planning a lot of agent work.',
+      'Codex\'s remaining usage allowance (percent left, reset time) and whether new tasks may start. New tasks are refused under the configured floor (default 5%). Check this before planning a lot of Codex work.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'bridge_selftest',
-    description: 'Check the setup: agent CLI, config, approved folders, usage data, git, Python/Pillow, state folder.',
+    description: 'Check the setup: Codex CLI, config, approved folders, usage data, git, Python/Pillow, state folder.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'bridge_review',
     description:
-      'Record your review of a finished agent task after you have read the diff and run the tests. "approved" requires saying how you tested it. Use bridge_followup to send fixes back to the agent for "changes_requested".',
+      'Record your review of a finished Codex task after you have read the diff and run the tests. "approved" requires saying how you tested it. Use bridge_followup to send fixes back to Codex for "changes_requested".',
     inputSchema: {
       type: 'object',
       properties: {
@@ -435,7 +435,7 @@ const TOOLS = [
   },
   {
     name: 'bridge_usage',
-    description: 'Token usage of agent tasks, totalled and per task, optionally since a date.',
+    description: 'Token usage of Codex tasks, totalled and per task, optionally since a date.',
     inputSchema: {
       type: 'object',
       properties: { since: { type: 'string', description: 'ISO date, e.g. 2026-12-01.' }, per_task: { type: 'boolean' } },
@@ -453,7 +453,7 @@ const TOOLS = [
   {
     name: 'memory_read',
     description:
-      'Read shared memory notes that Claude and the agent both use. scope "global" = all projects; "project" = notes for the repo/folder given in project. Omit key to read all notes in the scope.',
+      'Read shared memory notes that Claude and Codex both use. scope "global" = all projects; "project" = notes for the repo/folder given in project. Omit key to read all notes in the scope.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -467,7 +467,7 @@ const TOOLS = [
   {
     name: 'memory_write',
     description:
-      'Save a shared memory note (Markdown). Use for lasting facts: conventions, commands, decisions, gotchas. mode "append" adds a dated bullet; "replace" overwrites the note. Notes are injected into future agent tasks.',
+      'Save a shared memory note (Markdown). Use for lasting facts: conventions, commands, decisions, gotchas. mode "append" adds a dated bullet; "replace" overwrites the note. Notes are injected into future Codex tasks.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -493,7 +493,7 @@ const TOOLS = [
   {
     name: 'bridge_followup',
     description:
-      'Send a follow-up instruction to a finished agent task, continuing the same agent conversation (e.g. "fix the failing test you introduced"). Creates a new task id linked to the original.',
+      'Send a follow-up instruction to a finished Codex task, continuing the same Codex conversation (e.g. "fix the failing test you introduced"). Creates a new task id linked to the original.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -507,7 +507,7 @@ const TOOLS = [
   },
   {
     name: 'bridge_status',
-    description: 'Show one agent task\'s status, or list recent tasks (newest first) when task_id is omitted.',
+    description: 'Show one Codex task\'s status, or list recent tasks (newest first) when task_id is omitted.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -519,7 +519,7 @@ const TOOLS = [
   },
   {
     name: 'bridge_wait',
-    description: `Wait up to timeout_seconds (default 300, max ${MAX_WAIT}) for an agent task to finish, then return its status. Call again if it is still running.`,
+    description: `Wait up to timeout_seconds (default 300, max ${MAX_WAIT}) for a Codex task to finish, then return its status. Call again if it is still running.`,
     inputSchema: {
       type: 'object',
       properties: { task_id: { type: 'string' }, timeout_seconds: { type: 'number' } },
@@ -529,26 +529,26 @@ const TOOLS = [
   {
     name: 'bridge_result',
     description:
-      'Get an agent task\'s final report, the commands it ran, files it changed, and the folder\'s git status, for review. Works on running tasks too (partial).',
+      'Get a Codex task\'s final report, the commands it ran, files it changed, and the folder\'s git status, for review. Works on running tasks too (partial).',
     inputSchema: {
       type: 'object',
       properties: {
         task_id: { type: 'string' },
-        include_log: { type: 'boolean', description: 'Also include the tail of the agent\'s stderr log.' },
+        include_log: { type: 'boolean', description: 'Also include the tail of Codex\'s stderr log.' },
       },
       required: ['task_id'],
     },
   },
   {
     name: 'bridge_cancel',
-    description: 'Cancel a queued or running agent task (kills the agent process tree).',
+    description: 'Cancel a queued or running Codex task (kills the Codex process tree).',
     inputSchema: { type: 'object', properties: { task_id: { type: 'string' } }, required: ['task_id'] },
   },
 ];
 
 // ---------- Claude's current project ----------
 // Asked of Claude Code at call time (MCP roots/list), so when Claude moves to another project
-// the agent follows. Older clients without roots: CLAUDE_PROJECT_DIR, which Claude Code sets for the
+// Codex follows. Older clients without roots: CLAUDE_PROJECT_DIR, which Claude Code sets for the
 // server when it starts it.
 let clientRoots = false; // client declared the roots capability
 let rootsCache = null; // { roots: [...] } until Claude Code says the list changed
@@ -666,7 +666,7 @@ const ASSET_PRESETS = {
   web: { images_dir: 'public/images/generated', naming: '{name}-{nn}' },
 };
 
-// Refuses when agent usage is under the floor; otherwise returns any warning to pass on.
+// Refuses when Codex usage is under the floor; otherwise returns any warning to pass on.
 function usageGate(cfg) {
   const g = L.guard(cfg);
   if (!g.allowed) throw new Error(g.message);
@@ -685,7 +685,7 @@ async function prepare(a, cwdIn, sandbox) {
   if (!rule) {
     const follow = cfg.follow_claude_project === false ? ' (following Claude\'s project is turned off)' : project.roots.length ? '' : ' (Claude Code reported no current project)';
     throw new Error(
-      `Folder not approved for the agent: ${cwd}\nApproved folders: ${cfg.allowed_folders.map((f) => f.path).join(', ') || '(none)'}\n` +
+      `Folder not approved for Codex: ${cwd}\nApproved folders: ${cfg.allowed_folders.map((f) => f.path).join(', ') || '(none)'}\n` +
         `Claude's current project: ${project.roots.join(', ') || '(none)'}${follow}\n` +
         `Ask the user to approve it themselves by running, in PowerShell from the Grayt Bridge folder: .\\folders.ps1 add "${cwd}" (or edit "allowed_folders" in ${S.CONFIG_FILE}). Do not run that command yourself.`
     );
@@ -837,7 +837,7 @@ function gateCheck(cfg, ests) {
     const hot = [...new Set(ests.map((e) => e.effort).filter((e) => (g.efforts || []).includes(e)))];
     if (hot.length) reasons.push(`effort ${hot.join(', ')} needs approval`);
     if (total.minutes > g.max_minutes) reasons.push(`about ${total.minutes} min is over ${g.max_minutes} min`);
-    if (total.usage_percent > g.max_usage_percent) reasons.push(`about ${total.usage_percent}% of agent usage is over ${g.max_usage_percent}%`);
+    if (total.usage_percent > g.max_usage_percent) reasons.push(`about ${total.usage_percent}% of Codex usage is over ${g.max_usage_percent}%`);
   }
   return { total, reasons, gate: g };
 }
@@ -846,7 +846,7 @@ function approvalGate(cfg, ests, a) {
   const { total, reasons } = gateCheck(cfg, ests);
   if (reasons.length && a.user_approved !== true) {
     throw new Error(
-      `This needs the user's OK first (${reasons.join('; ')}). Estimate: ${total.tasks} task(s), ~${total.minutes} min, ~${total.tokens} tokens, ~${total.usage_percent}% of agent usage. ` +
+      `This needs the user's OK first (${reasons.join('; ')}). Estimate: ${total.tasks} task(s), ~${total.minutes} min, ~${total.tokens} tokens, ~${total.usage_percent}% of Codex usage. ` +
         'Ask the user, and call again with user_approved: true only after they say yes.'
     );
   }
@@ -964,7 +964,7 @@ const handlers = {
   async bridge_followup(a) {
     const parent = mustTask(a.task_id);
     if (!S.FINAL.includes(parent.status)) throw new Error(`Task ${parent.id} is still ${parent.status}; wait for it first.`);
-    if (!parent.session_id) throw new Error(`Task ${parent.id} has no agent session to continue (it may have failed to start).`);
+    if (!parent.session_id) throw new Error(`Task ${parent.id} has no Codex session to continue (it may have failed to start).`);
     const fcfg = S.loadConfig();
     const gate = usageGate(fcfg);
     const inherit = ['cwd', 'model', 'sandbox', 'requested_by', 'memory_project', 'network', 'branch', 'worktree', 'base_commit', 'repo', 'protected_paths', 'kind', 'image', 'check_command', 'check_retries', 'group'];
@@ -1055,7 +1055,7 @@ const handlers = {
     const root = t.snapshot_repo;
     const later = S.listTasks().filter((x) => x.snapshot_repo === root && x.created_at > t.created_at && x.status !== 'cancelled');
     if (later.length && !a.force) {
-      throw new Error(`Later agent tasks also changed this repo (${later.map((x) => x.id).join(', ')}); rolling back would undo them too. Pass force=true to proceed.`);
+      throw new Error(`Later Codex tasks also changed this repo (${later.map((x) => x.id).join(', ')}); rolling back would undo them too. Pass force=true to proceed.`);
     }
     const inSnap = new Set(git(root, ['ls-tree', '-r', '--name-only', t.snapshot]).split('\n').filter(Boolean));
     const nowUntracked = git(root, ['ls-files', '--others', '--exclude-standard']).split('\n').filter(Boolean);
@@ -1098,9 +1098,9 @@ const handlers = {
     const agent = S.resolveAgent();
     try {
       const v = execFileSync(agent.cmd, [...agent.pre, '--version'], { encoding: 'utf8', windowsHide: true, timeout: 30000, shell: !!agent.shell }).trim();
-      add('agent cli', true, `${v} (${agent.pre[0] || agent.cmd})`);
+      add('Codex CLI', true, `${v} (${agent.pre[0] || agent.cmd})`);
     } catch (e) {
-      add('agent cli', false, `The agent CLI is not runnable: ${e.message.split('\n')[0]}`);
+      add('Codex CLI', false, `The Codex CLI is not runnable: ${e.message.split('\n')[0]}`);
     }
     let cfg;
     try {
@@ -1120,7 +1120,7 @@ const handlers = {
           ? `Missing: ${missing.join(', ')}`
           : cfg.allowed_folders.map((f) => f.path).join(', ')
         : follow
-          ? 'None listed: the agent works in the project Claude Code has open.'
+          ? 'None listed: Codex works in the project Claude Code has open.'
           : 'None, and following Claude\'s project is off: no task can run until you add one.'
     );
     const cp = await claudeProject();
@@ -1367,7 +1367,7 @@ const handlers = {
       unreviewed_tasks: pending.length ? pending : undefined,
       next:
         `Review the combined change (git -C "${wt}" diff ${base.slice(0, 10)}), run the tests, then merge ${branch} into your branch yourself. ` +
-        (conflicts.length ? 'Conflicting branches were left out: resolve them by hand, or give the agent a follow-up on top of the integration branch. ' : '') +
+        (conflicts.length ? 'Conflicting branches were left out: resolve them by hand, or give Codex a follow-up on top of the integration branch. ' : '') +
         'bridge_cleanup with this group removes the worktrees afterwards.',
     };
   },
@@ -1429,7 +1429,7 @@ const handlers = {
       ({ branch } = g.merge);
       repo = g.repo;
       defaultTitle = g.title;
-      defaultBody = `Combined work of ${g.merge.merged.length} agent tasks, each reviewed by Claude:\n\n` + g.merge.merged.map((m) => `- ${mustTask(m.id).title} (${m.id})`).join('\n');
+      defaultBody = `Combined work of ${g.merge.merged.length} Codex tasks, each reviewed by Claude:\n\n` + g.merge.merged.map((m) => `- ${mustTask(m.id).title} (${m.id})`).join('\n');
     } else if (a.task_id) {
       const t = mustTask(a.task_id);
       if (!t.branch) throw new Error('This task did not run on its own branch (isolation "worktree"), so there is nothing separate to open a PR from.');
@@ -1562,7 +1562,7 @@ async function handle(msg) {
           capabilities: { tools: {} },
           serverInfo: { name: 'grayt-bridge', version: VERSION },
           instructions:
-            'Grayt Bridge hands coding tasks to a second coding agent (the OpenAI Codex CLI) on this PC. Assign with bridge_assign, track with bridge_status/bridge_wait, review with bridge_result. Always review and test agent output yourself.',
+            'Grayt Bridge hands coding tasks to the OpenAI Codex CLI on this PC. Assign with bridge_assign, track with bridge_status/bridge_wait, review with bridge_result. Always review and test Codex output yourself.',
         };
         break;
       case 'ping':

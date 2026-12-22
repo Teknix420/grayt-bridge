@@ -1,6 +1,6 @@
 # Grayt Bridge setup, in one step: creates your config (if missing), runs the self-test, and
-# registers + installs the plugin in Claude Code. It does not change the agent's settings.
-#   .\install.ps1                 first install: the agent works in whatever project Claude Code has open
+# registers + installs the plugin in Claude Code. It does not change Codex's settings.
+#   .\install.ps1                 first install: Codex works in whatever project Claude Code has open
 #   .\install.ps1 -Folder D:\Code  also approve D:\Code (and everything under it) for any session
 #   .\install.ps1 -Update         pick up a new version after pulling/editing this folder
 #   .\install.ps1 -SkipRegister   only config + self-test
@@ -34,7 +34,7 @@ if (Test-Path $config) {
   $json = $cfg | ConvertTo-Json -Depth 5
   [System.IO.File]::WriteAllText($config, $json, (New-Object System.Text.UTF8Encoding $false))
   $what = if ($Folder) { "the project Claude Code has open, plus $Folder" } else { "the project Claude Code has open" }
-  Write-Host "Created $config (the agent may work in $what). See config.example.json for every option."
+  Write-Host "Created $config (Codex may work in $what). See config.example.json for every option."
 }
 
 Write-Host "`nSelf-test:"

@@ -1,9 +1,9 @@
-// Reads the agent's remaining usage allowance.
-// Every agent session (CLI or app) writes rollout logs under $CODEX_HOME/sessions/YYYY/MM/DD/*.jsonl,
+// Reads Codex's remaining usage allowance.
+// Every Codex session (CLI or app) writes rollout logs under $CODEX_HOME/sessions/YYYY/MM/DD/*.jsonl,
 // and each turn records a token_count event carrying the account's rate_limits snapshot:
 //   rate_limits.primary/secondary = { used_percent, window_minutes, resets_at (unix seconds) }
 // We take the newest snapshot across recent session files. It is exact as of its timestamp,
-// but only refreshes when some agent session runs a turn.
+// but only refreshes when some Codex session runs a turn.
 'use strict';
 
 const fs = require('fs');
@@ -85,7 +85,7 @@ function read() {
       if (s && (!best || s.at > best.at)) best = s;
     } catch {}
   }
-  if (!best) return { known: false, note: `No agent usage data found under ${SESSIONS}. Run any agent task to record it.` };
+  if (!best) return { known: false, note: `No Codex usage data found under ${SESSIONS}. Run any Codex task to record it.` };
   const nowSec = Date.now() / 1000;
   const primary = windowInfo(best.rl.primary, nowSec);
   const secondary = windowInfo(best.rl.secondary, nowSec);
@@ -111,21 +111,21 @@ function guard(cfg) {
   const floor = cfg.usage_floor_percent ?? 5;
   const warnAt = cfg.usage_warn_percent ?? 15;
   const u = read();
-  if (!u.known) return { allowed: true, usage: u, warning: 'Agent usage is unknown; proceeding.' };
+  if (!u.known) return { allowed: true, usage: u, warning: 'Codex usage is unknown; proceeding.' };
   if (u.limit_reached || u.remaining_percent < floor) {
     return {
       allowed: false,
       usage: u,
       message:
-        `Agent usage is at ${u.remaining_percent}% remaining (floor ${floor}%)` +
+        `Codex usage is at ${u.remaining_percent}% remaining (floor ${floor}%)` +
         (u.resets_at ? `; it resets at ${u.resets_at}` : '') +
-        '. Do the work yourself or wait for the reset. Do not start agent tasks.',
+        '. Do the work yourself or wait for the reset. Do not start Codex tasks.',
     };
   }
   const out = { allowed: true, usage: u };
-  if (u.remaining_percent < warnAt) out.warning = `Agent usage is low: ${u.remaining_percent}% remaining (tasks stop at ${floor}%). Save the agent for the jobs that need it.`;
+  if (u.remaining_percent < warnAt) out.warning = `Codex usage is low: ${u.remaining_percent}% remaining (tasks stop at ${floor}%). Save Codex for the jobs that need it.`;
   const staleAfter = cfg.stale_usage_minutes ?? 180;
-  if (staleAfter > 0 && u.age_minutes > staleAfter) out.stale = `Usage snapshot is ${u.age_minutes} minutes old; it refreshes when an agent task runs.`;
+  if (staleAfter > 0 && u.age_minutes > staleAfter) out.stale = `Usage snapshot is ${u.age_minutes} minutes old; it refreshes when a Codex task runs.`;
   return out;
 }
 

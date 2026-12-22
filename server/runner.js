@@ -202,7 +202,7 @@ function runAgent(t, promptText, label) {
           S.updateTask(id, { usage: total, usage_runs: runs });
         }
         if (ev.type === 'turn.failed' || ev.type === 'error') {
-          S.updateTask(id, { error: (ev.error && ev.error.message) || ev.message || 'The agent reported an error' });
+          S.updateTask(id, { error: (ev.error && ev.error.message) || ev.message || 'Codex reported an error' });
         }
       } catch {}
     }
@@ -221,14 +221,14 @@ function runAgent(t, promptText, label) {
   };
   const timer = setTimeout(() => {
     timedOut = true;
-    log(`timeout after ${limitMin} min; killing the agent`);
+    log(`timeout after ${limitMin} min; killing Codex`);
     kill();
   }, limitMin * 60000);
-  // An agent process that prints nothing for stall_minutes is treated as hung.
+  // A Codex process that prints nothing for stall_minutes is treated as hung.
   const watch = setInterval(() => {
     if (stallMin > 0 && Date.now() - lastOutput > stallMin * 60000) {
       stalled = true;
-      log(`no output for ${stallMin} min; killing the agent`);
+      log(`no output for ${stallMin} min; killing Codex`);
       clearInterval(watch);
       kill();
     }
@@ -238,14 +238,14 @@ function runAgent(t, promptText, label) {
   return new Promise((res) => {
     child.on('error', (e) => {
       log(`spawn error: ${e.message}`);
-      S.updateTask(id, { error: `Could not start the agent: ${e.message}` });
+      S.updateTask(id, { error: `Could not start Codex: ${e.message}` });
     });
     child.on('close', (c) => {
       clearTimeout(timer);
       clearInterval(watch);
       try { fs.closeSync(out); fs.closeSync(err); } catch {}
       if (timedOut) S.updateTask(id, { error: `Timed out after ${limitMin} minutes (task_timeout_minutes).` });
-      else if (stalled) S.updateTask(id, { error: `The agent printed nothing for ${stallMin} minutes and was stopped (stall_minutes).` });
+      else if (stalled) S.updateTask(id, { error: `Codex printed nothing for ${stallMin} minutes and was stopped (stall_minutes).` });
       res({ code: c === null ? -1 : c, timedOut, stalled });
     });
   });
@@ -319,7 +319,7 @@ async function main() {
   let status = cancelled ? 'cancelled' : run.code === 0 && hasResult ? 'succeeded' : 'failed';
   const patch = {};
 
-  // Auto test/lint: run the check; on failure send the agent one automatic fix-up turn, then re-check.
+  // Auto test/lint: run the check; on failure send Codex one automatic fix-up turn, then re-check.
   t = S.readTask(id);
   if (status === 'succeeded' && t.check_command && !t.dry_run && t.kind !== 'image') {
     const attempts = [runCheck(t)];
@@ -351,19 +351,19 @@ async function main() {
 
   if (status === 'succeeded') {
     const fresh = S.readTask(id);
-    // Worktree tasks: the agent's sandbox keeps .git read-only, so the bridge commits for it.
+    // Worktree tasks: Codex's sandbox keeps .git read-only, so the bridge commits for it.
     if (fresh.worktree) Object.assign(patch, commitWorktree(fresh));
-    // Image tasks: collect what the agent generated into the assets folder.
+    // Image tasks: collect what Codex generated into the assets folder.
     if (fresh.kind === 'image') {
       const img = collectImages(fresh);
       Object.assign(patch, img);
       if (!img.images.length) {
         status = patch.status = 'failed';
-        patch.error = 'The agent finished but no generated images were found.';
+        patch.error = 'Codex finished but no generated images were found.';
       }
     }
   }
-  if (status === 'failed' && !S.readTask(id).error) patch.error = `The agent exited with code ${code}; see stderr.log`;
+  if (status === 'failed' && !S.readTask(id).error) patch.error = `Codex exited with code ${code}; see stderr.log`;
   const done = S.updateTask(id, patch);
   log(`finished status=${status} code=${code}`);
   const report = fs.existsSync(resultFile) ? fs.readFileSync(resultFile, 'utf8') : '';
