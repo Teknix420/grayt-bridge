@@ -1,4 +1,4 @@
-// UserPromptSubmit / SessionStart hook: tells Claude about agent tasks that finished since this
+// UserPromptSubmit / SessionStart hook: tells Claude about Codex tasks that finished since this
 // Claude session last checked, for the project folder the session is working in.
 // Reads the hook's JSON from stdin; prints context text to stdout (which Claude Code adds to the turn).
 'use strict';
@@ -54,7 +54,7 @@ function run(h) {
   if (!items.length) return;
   const lines = items.map((n) => `- ${n.id} [${n.status}] ${n.title}`);
   process.stdout.write(
-    `Grayt Bridge: ${items.length} agent task(s) for this folder finished since you last checked:\n${lines.join('\n')}\n` +
+    `Grayt Bridge: ${items.length} Codex task(s) for this folder finished since you last checked:\n${lines.join('\n')}\n` +
       'Use bridge_result to review them (and bridge_review to record the outcome).\n'
   );
 }

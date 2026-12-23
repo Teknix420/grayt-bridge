@@ -1,5 +1,5 @@
 ---
-description: Generate images with the agent into this project. Usage: /grayt-bridge:image <brief>
+description: Generate images with Codex into this project. Usage: /grayt-bridge:image <brief>
 argument-hint: "<what to draw, and optionally count/style/size>"
 ---
 

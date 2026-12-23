@@ -1,5 +1,5 @@
 {
-  "description": "Tell Claude when agent tasks for the current folder have finished.",
+  "description": "Tell Claude when Codex tasks for the current folder have finished.",
   "hooks": {
     "SessionStart": [
       { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/notify.js\"", "timeout": 5 } ] }

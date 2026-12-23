@@ -1,4 +1,4 @@
-// Shared memory that both Claude and the agent read and write.
+// Shared memory that both Claude and Codex read and write.
 // Notes are plain Markdown files, one per key, so people can read and edit them too:
 //   <home>/memory/global/<key>.md
 //   <home>/memory/projects/<project-slug>/<key>.md   (+ _path.txt naming the folder)
@@ -11,7 +11,7 @@ const { execFileSync } = require('child_process');
 const S = require('./store');
 
 const ROOT = path.join(S.HOME, 'memory');
-const INJECT_LIMIT = 12000; // characters of memory injected into an agent prompt
+const INJECT_LIMIT = 12000; // characters of memory injected into a Codex prompt
 
 // Notes for a folder belong to its git repository (main checkout), so worktrees share them.
 function projectRoot(cwd) {
@@ -92,7 +92,7 @@ function remove(scope, project, key) {
   return true;
 }
 
-// Block of memory text to put in front of an agent task.
+// Block of memory text to put in front of a Codex task.
 function promptBlock(cwd, maxChars) {
   const limit = maxChars || INJECT_LIMIT;
   const sections = [];
@@ -106,10 +106,10 @@ function promptBlock(cwd, maxChars) {
   if (!sections.length) return '';
   let text = sections.join('\n\n');
   if (text.length > limit) text = text.slice(0, limit) + '\n...[memory truncated]';
-  return `--- SHARED MEMORY (notes kept by Claude and the agent) ---\n${text}\n`;
+  return `--- SHARED MEMORY (notes kept by Claude and Codex) ---\n${text}\n`;
 }
 
-// Save back what a finished task learned: lines starting "MEMORY:" in the agent's report,
+// Save back what a finished task learned: lines starting "MEMORY:" in Codex's report,
 // plus a one-line entry in the project's task log.
 function saveTaskOutcome(task, report) {
   try {

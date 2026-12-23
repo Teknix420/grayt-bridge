@@ -1,9 +1,9 @@
 {
   "name": "grayt-bridge",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "license": "MIT",
-  "description": "Claude Code plugin: hand tasks to a second coding agent on this PC.",
+  "description": "Claude Code plugin: hand tasks to the OpenAI Codex CLI on this PC.",
   "scripts": {
     "start": "node server/server.js",
     "test": "node test/smoke.js --offline && node test/dashboard.js && node test/features.js && node test/project.js && node test/settings.js",

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Manage the folders the agent may work in (allowed_folders in ~/.grayt-bridge/config.json).
+// Manage the folders Codex may work in (allowed_folders in ~/.grayt-bridge/config.json).
 // This is for the PERSON at the keyboard. It is not an MCP tool, and every change needs a
 // typed confirmation in a real terminal, so an agent running it through a non-interactive
-// shell (as Claude and the agent do) is refused.
+// shell (as Claude and Codex do) is refused.
 //
 //   folders list
 //   folders add <path> [--network] [--full-access]
@@ -38,8 +38,8 @@ const same = (a, b) => {
 function list(cfg) {
   const folders = (cfg.allowed_folders || []).map((f) => (typeof f === 'string' ? { path: f } : f));
   const follow = cfg.follow_claude_project !== false;
-  console.log(follow ? 'The agent may always work in the project Claude Code has open (follow_claude_project).' : 'Following Claude\'s project is OFF (follow_claude_project: false).');
-  if (!folders.length) return console.log(follow ? 'No extra approved folders.' : 'No approved folders. The agent cannot run any task until you add one.');
+  console.log(follow ? 'Codex may always work in the project Claude Code has open (follow_claude_project).' : 'Following Claude\'s project is OFF (follow_claude_project: false).');
+  if (!folders.length) return console.log(follow ? 'No extra approved folders.' : 'No approved folders. Codex cannot run any task until you add one.');
   console.log(`Approved folders (${S.CONFIG_FILE}):`);
   for (const f of folders) {
     const flags = [f.network ? 'network ON' : 'network off', f.allow_full_access ? 'FULL ACCESS allowed' : null, f.check_command ? `check: ${f.check_command}` : null]
@@ -91,14 +91,14 @@ function usage() {
     }
     const network = rest.includes('--network');
     const full = rest.includes('--full-access');
-    question = `Let the agent read and change files in ${abs}${network ? ', with network access' : ''}${full ? ', and allow running it with NO sandbox' : ''}?`;
+    question = `Let Codex read and change files in ${abs}${network ? ', with network access' : ''}${full ? ', and allow running it with NO sandbox' : ''}?`;
     apply = () => cfg.allowed_folders.push({ path: abs, network, allow_full_access: full });
   } else if (cmd === 'remove') {
     if (!entry) {
       console.error(`Not in the list: ${abs}`);
       process.exit(1);
     }
-    question = `Stop the agent working in ${entry.path}?`;
+    question = `Stop Codex working in ${entry.path}?`;
     apply = () => (cfg.allowed_folders = cfg.allowed_folders.filter((f) => f !== entry));
   } else if (cmd === 'network' || cmd === 'full-access') {
     const v = rest[0];
