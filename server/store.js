@@ -150,8 +150,8 @@ function runningCount() {
 }
 
 // User-edited config: <home>/config.json. Claude cannot change it through the tools, so the
-// allowlist is the user's one-time grant of which folders Codex may work in.
-// Besides that list, Codex may work in the project Claude Code itself has open (see claudeRule),
+// allowlist is the user's one-time grant of which folders the agents may work in.
+// Besides that list, they may work in the project Claude Code itself has open (see claudeRule),
 // unless the user turns that off with "follow_claude_project": false.
 const CONFIG_FILE = path.join(HOME, 'config.json');
 const CONFIG_EXAMPLE = {
@@ -191,7 +191,7 @@ function tooBroad(dir) {
 
 // The rule for a folder inside the project Claude Code has open right now (its MCP roots, or
 // CLAUDE_PROJECT_DIR). Same limits as a default allowed_folders entry: workspace-write at most,
-// no network, never full access. Claude already edits that folder itself, so Codex gets no
+// no network, never full access. Claude already edits that folder itself, so the agent gets no
 // reach Claude does not have.
 function claudeRule(dir, claudeRoots, cfg) {
   if ((cfg || loadConfig()).follow_claude_project === false) return null;
@@ -219,18 +219,6 @@ function maxParallel() {
   return Math.max(1, n || 2);
 }
 
-function resolveAgent() {
-  const override = process.env.GRAYT_BRIDGE_AGENT_JS;
-  if (override && fs.existsSync(override)) return { cmd: process.execPath, pre: [override] };
-  const candidates = [];
-  if (process.env.APPDATA) {
-    candidates.push(path.join(process.env.APPDATA, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js'));
-  }
-  for (const c of candidates) if (fs.existsSync(c)) return { cmd: process.execPath, pre: [c] };
-  // Fall back to whatever `codex` is on PATH.
-  return { cmd: process.platform === 'win32' ? 'codex.cmd' : 'codex', pre: [], shell: process.platform === 'win32' };
-}
-
 module.exports = {
   CONFIG_FILE,
   CONFIG_EXAMPLE,
@@ -256,6 +244,5 @@ module.exports = {
   reconcile,
   withLock,
   runningCount,
-  resolveAgent,
   sleepSync,
 };

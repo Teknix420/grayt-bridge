@@ -1,13 +1,14 @@
 ---
 name: grayt-bridge
-description: Use whenever you might hand work to Codex (OpenAI's coding agent, on this PC) through the grayt-bridge tools - delegating coding, tests, reviews, investigations or image generation, checking on Codex tasks, reviewing Codex output, or reading/writing the memory shared with Codex. Covers when to route work to Codex, effort choice, the usage floor, the review step, and shared memory.
+description: Use whenever you might hand work to Codex or OpenCode (AI coding agents on this PC) through the grayt-bridge tools - delegating coding, tests, reviews, investigations or image generation, checking on their tasks, reviewing their output, or reading/writing the memory shared with them. Covers when to route work out, choosing the agent, effort choice, the usage floor, the review step, and shared memory.
 ---
 
-# Working with Codex through Grayt Bridge
+# Working with Codex and OpenCode through Grayt Bridge
 
-Grayt Bridge runs the OpenAI Codex CLI ("Codex") on the
-user's PC in the background. You assign a task, keep
-working, then review and test what Codex did before telling anyone it is done. You stay
+Grayt Bridge runs an AI coding agent on the user's PC in the background: the OpenAI Codex CLI
+("Codex") or OpenCode, which can use many providers' models and free local Ollama ones. Where
+this guide says Codex, the same goes for OpenCode unless section 1a says otherwise. You assign a
+task, keep working, then review and test what the agent did before telling anyone it is done. You stay
 responsible for the result.
 
 ## 1. Before assigning: check usage
@@ -18,6 +19,22 @@ carries a `usage_warning`.
   yourself, and tell the user Codex is paused until the reset time it gives.
 - Under the warning level (default 15%): use Codex only for the jobs that gain most from it.
 - The figure is exact as of `as_of`; it refreshes whenever any Codex session runs a turn.
+
+## 1a. Which agent
+
+- Leave `agent` out: the user's `default_agent` is used, or the only one installed. Pass it (and
+  `model`) only when the user named one. Don't choose for them.
+- If a tool says both are installed with no default, ask the user which to use.
+- OpenCode differs from Codex:
+  - It has no sandbox. The user must approve it once per project. If it is refused, ask them to run
+    the `folders.ps1 opencode` command from the message themselves; never run it for them.
+  - It always edits on a separate branch (worktree), so the folder must be a git repository with a
+    commit. Merge the branch after review, then `bridge_cleanup`.
+  - A daily task limit (`opencode.daily_task_limit`) replaces the usage floor. Follow-ups count.
+    Local Ollama models (`ollama/...`) don't.
+  - It can't make images. `bridge_image` always uses Codex.
+  - Smaller local models make more mistakes: give them small tasks and review closely. Look for
+    changes outside the project if the command list shows anything unusual.
 
 ## 2. Should Codex do it?
 
@@ -88,7 +105,7 @@ are also announced at the start of your turns. Do not poll in a tight loop.
    `rejected`.
 4. For fixes, use `bridge_followup` on the same task: it continues Codex's own conversation,
    so it remembers what it did.
-Only after approval report the work as done, and say that Codex did it and how you checked it.
+Only after approval report the work as done, and say which agent did it and how you checked it.
 
 ## 8. Shared memory
 
