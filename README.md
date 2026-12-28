@@ -156,6 +156,21 @@ editing task there runs the plugins, with the same reach as any other command. T
 for plugins just before each start, so one that another program adds in that same instant could still
 run. Your personal OpenCode settings always apply.
 
+**Ollama on another PC.** OpenCode doesn't find it by itself. Add it to your own OpenCode settings
+(`~/.config/opencode/opencode.json`), with that PC's address and each model you want to use. Then name
+the model as `ollama/<model>`, here `ollama/gemma4:e4b`:
+
+```json
+{ "provider": { "ollama": {
+  "npm": "@ai-sdk/openai-compatible",
+  "options": { "baseURL": "http://192.168.1.50:11434/v1" },
+  "models": { "gemma4:e4b": {} }
+} } }
+```
+
+Small models often make mistakes, or answer without reading the files. Give them small, clear edits
+with a check command, and use a stronger model for reviews.
+
 **Daily limit.** OpenCode can't report what is left on an account, so tasks are counted instead.
 Follow-ups count; automatic fix-up turns don't. Models on your own PC (`ollama/...`) are free and
 not counted; Ollama's cloud models are. The count starts again at midnight. A daily task limit is
