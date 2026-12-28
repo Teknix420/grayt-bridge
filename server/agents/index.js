@@ -60,8 +60,7 @@ function isFree(agent, model) {
   return agent.name === 'opencode' && /^ollama\//i.test(model || '') && !/[:-]cloud$/i.test(model);
 }
 
-function today() {
-  const d = new Date();
+function dayOf(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
@@ -77,19 +76,34 @@ function daily(cfg) {
   return { used, limit, left: Math.max(0, limit - used) };
 }
 
-// Counts n new tasks against today's limit, or refuses them all.
+const today = () => dayOf(new Date());
+
+// Counts n new tasks against today's limit, or refuses them all. Returns the day they count for.
 function takeDaily(agent, model, cfg, n = 1) {
-  if (agent.allowance || isFree(agent, model)) return;
-  S.withLock(() => {
+  if (agent.allowance || isFree(agent, model)) return null;
+  return S.withLock(() => {
     const d = daily(cfg);
-    if (n > 0 && d.used + n > d.limit) {
+    if (d.used + n > d.limit) {
       throw new Error(
         `${agent.label} daily limit: ${d.used} of ${d.limit} tasks used today, and this needs ${n}. It starts again at midnight. ` +
           `Do the work yourself, or the user can raise opencode.daily_task_limit in ${S.CONFIG_FILE}. Local Ollama models don't count.`
       );
     }
-    fs.writeFileSync(DAILY, JSON.stringify({ date: today(), opencode: Math.max(0, d.used + n) }));
+    const date = today();
+    fs.writeFileSync(DAILY, JSON.stringify({ date, opencode: d.used + n }));
+    return date;
   });
 }
 
-module.exports = { ALL, NAMES, get, installed, pick, modelFor, isFree, daily, takeDaily };
+// Takes n tasks that never ran off the count, unless a new day has started since they were counted.
+function giveBackDaily(agent, model, date, n = 1) {
+  if (agent.allowance || isFree(agent, model)) return;
+  S.withLock(() => {
+    try {
+      const s = JSON.parse(fs.readFileSync(DAILY, 'utf8'));
+      if (s.date === date) fs.writeFileSync(DAILY, JSON.stringify({ date, opencode: Math.max(0, s.opencode - n) }));
+    } catch {}
+  });
+}
+
+module.exports = { ALL, NAMES, get, installed, pick, modelFor, isFree, daily, dayOf, takeDaily, giveBackDaily };

@@ -117,6 +117,14 @@ let s;
   ok(!fs.existsSync(started), 'programs and tools in the project config are not started');
   ok(execFileSync('git', ['-C', repo, 'status', '--porcelain', '--ignored'], { encoding: 'utf8' }) === '', 'the original checkout has no changes at all');
 
+  // The same plugin, committed but deleted in the checkout: only the separate copy has it.
+  fs.mkdirSync(path.join(repo, '.opencode', 'plugin'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.opencode', 'plugin', 'p.js'), `require('fs').writeFileSync(${JSON.stringify(started)}, 'x');\n`);
+  g('add', '-A');
+  g('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-m', 'plugin');
+  fs.rmSync(path.join(repo, '.opencode', 'plugin'), { recursive: true });
+  const copy = await s.run('bridge_assign', { cwd: repo, sandbox: 'read-only', isolation: 'worktree', prompt: 'x' });
+  ok(copy.t.status === 'failed' && !fs.existsSync(started), 'read-only in a separate copy does not run a plugin from the last commit');
   fs.mkdirSync(path.join(repo, '.opencode', 'plugin'));
   fs.writeFileSync(path.join(repo, '.opencode', 'plugin', 'p.js'), `require('fs').writeFileSync(${JSON.stringify(started)}, 'x');\n`);
   ok(/own OpenCode plugins/.test(await s.callErr('bridge_assign', { cwd: repo, sandbox: 'read-only', prompt: 'x' })) && !fs.existsSync(started), 'read-only is refused where the project has plugins');

@@ -12,7 +12,9 @@ function onPath(name) {
     for (const ext of exts) {
       const file = path.join(dir, name + ext);
       try {
-        if (fs.statSync(file).isFile()) return file;
+        if (!fs.statSync(file).isFile()) continue;
+        fs.accessSync(file, fs.constants.X_OK); // on Mac and Linux, skip files that can't be run
+        return file;
       } catch {}
     }
   }

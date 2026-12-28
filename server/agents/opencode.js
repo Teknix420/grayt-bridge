@@ -67,9 +67,28 @@ function permissions(t) {
   return { ...rules, edit };
 }
 
+// Reads JSON with comments and trailing commas. Throws when it can't.
+function parseJsonc(text) {
+  const plain = text
+    .replace(/^\uFEFF/, '')
+    .replace(/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g, (m) => (m[0] === '"' ? m : ' '))
+    .replace(/"(?:\\.|[^"\\])*"|,(?=\s*[}\]])/g, (m) => (m[0] === '"' ? m : ''));
+  return JSON.parse(plain);
+}
+
+// Whether settings name a plugin at any depth. A key with "{" could be filled in by OpenCode's {file:...}.
+function namesPlugins(v) {
+  if (!v || typeof v !== 'object') return false;
+  return Object.entries(v).some(([k, x]) => {
+    if (!Array.isArray(v) && k.includes('{')) return true;
+    if (!Array.isArray(v) && /^plugins?$/i.test(k)) return Boolean(x) && (typeof x !== 'object' || Object.keys(x).length > 0);
+    return namesPlugins(x);
+  });
+}
+
 // OpenCode loads plugins (JavaScript that runs at once) from the project even with --pure and
 // OPENCODE_DISABLE_PROJECT_CONFIG (seen in 1.19.6). That would break the read-only promise, so the
-// server refuses read-only tasks where it finds any. Returns the file or folder, or null.
+// bridge refuses read-only tasks where it finds any, or settings it can't read. Returns the file or folder, or null.
 function projectPlugins(cwd) {
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
     const own = path.join(dir, '.opencode');
@@ -80,14 +99,30 @@ function projectPlugins(cwd) {
       } catch {}
     }
     for (const file of [dir, own].flatMap((d) => [path.join(d, 'opencode.json'), path.join(d, 'opencode.jsonc')])) {
+      let text;
       try {
-        // Also stop on escaped letters, which could spell the key another way.
-        if (/"plugins?"|\\u/i.test(fs.readFileSync(file, 'utf8'))) return file;
-      } catch {}
+        text = fs.readFileSync(file, 'utf8');
+      } catch {
+        continue;
+      }
+      try {
+        if (text.trim() && namesPlugins(parseJsonc(text))) return file;
+      } catch {
+        return file;
+      }
     }
     // OpenCode looks up to the top of the repository, or of the drive when there is none.
     if (fs.existsSync(path.join(dir, '.git')) || path.dirname(dir) === dir) return null;
   }
+}
+
+// Why a read-only task can't run in this folder, or null.
+function readOnlyProblem(cwd) {
+  const found = projectPlugins(cwd);
+  return found
+    ? `This project has its own OpenCode plugins, or OpenCode settings that can't be read (${found}). OpenCode would run its plugins, so a read-only task could still change things. ` +
+        'Use Codex for this one, review it yourself, or ask the user about an editing task on a separate branch.'
+    : null;
 }
 
 // OpenCode merges this over the user's own config, with the rules on a dedicated agent. The project's
@@ -150,6 +185,6 @@ module.exports = {
   buildArgs,
   env,
   permissions,
-  projectPlugins,
+  readOnlyProblem,
   readEvent,
 };

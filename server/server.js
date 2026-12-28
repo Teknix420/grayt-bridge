@@ -693,13 +693,9 @@ function unsandboxedGate(agent, rule, cwd, sandbox) {
     );
   }
   if (sandbox === 'danger-full-access') throw new Error(`${agent.label} has no "danger-full-access" mode. Use workspace-write or read-only.`);
-  const plugins = sandbox === 'read-only' && agent.projectPlugins(cwd);
-  if (plugins) {
-    throw new Error(
-      `This project has its own ${agent.label} plugins (${plugins}). ${agent.label} would run them, so a read-only task could still change things. ` +
-        'Use Codex for this one, review it yourself, or ask the user about an editing task on a separate branch.'
-    );
-  }
+  // The runner checks again just before it starts, in the folder the task really runs in.
+  const problem = sandbox === 'read-only' && agent.readOnlyProblem(cwd);
+  if (problem) throw new Error(problem);
 }
 
 // Checks shared by every task-starting tool: folder approved, agent chosen, sandbox allowed, usage above floor.
@@ -962,12 +958,12 @@ const handlers = {
     if (!['none', 'worktree'].includes(isolation)) throw new Error('isolation must be "none" or "worktree" (check default_isolation in config.json).');
     // A worktree default from config.json falls back to working in place where there is no git repo to branch from.
     if (isolation === 'worktree' && !a.isolation && !canWorktree(p.cwd)) isolation = 'none';
-    A.takeDaily(p.agent, p.model, p.cfg);
+    const day = A.takeDaily(p.agent, p.model, p.cfg);
     if (isolation === 'worktree' && !a.dry_run) {
       try {
         Object.assign(task, makeWorktree(task, p.cwd));
       } catch (e) {
-        A.takeDaily(p.agent, p.model, p.cfg, -1); // nothing ran: give the slot back
+        A.giveBackDaily(p.agent, p.model, day); // nothing ran
         throw e;
       }
     }
@@ -1360,7 +1356,7 @@ const handlers = {
     const plans = subs.map((st) => ({ ...st, ...effortFields(st.effort || a.effort || tplEffort(st.template, p.cfg) || p.cfg.default_effort, p.cfg) }));
     const total = approvalGate(p.cfg, plans.map((st) => estimate({ effort: st.effort, template: st.template, agent: p.agent.name })), a);
     if (!canWorktree(p.cwd)) throw new Error('bridge_split needs a git repository with at least one commit.');
-    A.takeDaily(p.agent, p.model, p.cfg, plans.length);
+    const day = A.takeDaily(p.agent, p.model, p.cfg, plans.length);
     const gid = `g${S.newId().slice(1)}`;
     const titles = plans.map((st, i) => `${i + 1}. ${st.title}`).join('\n');
     const memoryText = memoryFor(a, p);
@@ -1378,7 +1374,12 @@ const handlers = {
           `The parts are:\n${titles}\nDo only your part (${i + 1}). Avoid editing files another part obviously owns, so the branches merge cleanly.`,
         ...checkFor(a, p),
       });
-      Object.assign(task, makeWorktree(task, p.cwd));
+      try {
+        Object.assign(task, makeWorktree(task, p.cwd));
+      } catch (e) {
+        A.giveBackDaily(p.agent, p.model, day, plans.length - ids.length); // these parts never started
+        throw e;
+      }
       // Every part starts from the same commit as the first, even if HEAD moves meanwhile.
       if (!base) ({ base_commit: base, repo } = task);
       else if (task.base_commit !== base) {

@@ -18,7 +18,8 @@ function log(msg) {
 
 function claimSlot() {
   // Returns true when this task moved from queued to running.
-  return S.withLock(() => {
+  let refund = null;
+  const claimed = S.withLock(() => {
     const t = S.readTask(id);
     if (!t || t.status !== 'queued') return 'gone';
     if (S.runningCount() >= S.maxParallel()) return false;
@@ -28,14 +29,20 @@ function claimSlot() {
       // The user may have withdrawn approval while this task waited.
       const rule = S.folderRule(t.approved_cwd || t.cwd, []);
       if (!rule || rule[agent.name] !== true) Object.assign(g, { allowed: false, message: `${agent.label} is no longer approved for ${t.approved_cwd || t.cwd}.` });
+      const problem = t.sandbox === 'read-only' && agent.readOnlyProblem(t.cwd);
+      if (g.allowed && problem) Object.assign(g, { allowed: false, message: problem });
     }
     if (!g.allowed) {
       S.updateTask(id, { status: 'failed', error: g.message, finished_at: S.now() });
+      refund = t;
       return 'gone';
     }
     S.updateTask(id, { status: 'running', started_at: S.now() });
     return true;
   });
+  // Nothing ran, so the task gives its place in the daily limit back (it takes the lock itself).
+  if (refund) A.giveBackDaily(A.get(refund.agent), refund.model, A.dayOf(new Date(refund.created_at)));
+  return claimed;
 }
 
 function git(cwd, args, extraEnv) {
@@ -79,13 +86,14 @@ function snapshot(t) {
   }
 }
 
-function commitWorktree(t) {
+// startHead is where the branch stood before this run.
+function commitWorktree(t, startHead) {
   try {
     git(t.worktree, ['add', '-A']);
     if (!git(t.worktree, ['status', '--porcelain'])) {
       // Nothing left to commit, but an agent without a sandbox may have committed its work itself.
       const head = git(t.worktree, ['rev-parse', 'HEAD']);
-      return { commit: head === t.base_commit ? null : head };
+      return { commit: head === startHead ? null : head };
     }
     git(t.worktree, ['-c', 'user.name=Grayt Bridge', '-c', 'user.email=grayt-bridge@localhost',
       'commit', '-q', '-m', `bridge: ${t.title}\n\nGrayt Bridge task ${t.id}`]);
@@ -311,6 +319,10 @@ async function main() {
 
   let t = S.readTask(id);
   if (!t.worktree && t.sandbox !== 'read-only') S.updateTask(id, snapshot(t));
+  let startHead = t.base_commit;
+  try {
+    if (t.worktree) startHead = git(t.worktree, ['rev-parse', 'HEAD']);
+  } catch {}
   S.updateTask(id, { usage_percent_before: usagePercent(t) });
 
   let run = await runAgent(t, fs.readFileSync(path.join(dir, 'prompt.md')));
@@ -353,7 +365,7 @@ async function main() {
   if (status === 'succeeded') {
     const fresh = S.readTask(id);
     // Worktree tasks: the agent is told not to commit (and Codex's sandbox keeps .git read-only), so the bridge commits.
-    if (fresh.worktree) Object.assign(patch, commitWorktree(fresh));
+    if (fresh.worktree) Object.assign(patch, commitWorktree(fresh, startHead));
     // Image tasks: collect what Codex generated into the assets folder.
     if (fresh.kind === 'image') {
       const img = collectImages(fresh);

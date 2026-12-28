@@ -93,8 +93,31 @@ const up = (env) => {
   fs.writeFileSync(pj, '{ // mine\n "plugins": ["./x.js"] }');
   ok(/own OpenCode plugins/.test(await both.callErr('bridge_assign', { cwd: sub, prompt: 'look', dry_run: true })), 'read-only refused where the project (above the folder too) has plugins');
   ok(/own OpenCode plugins/.test(await both.callErr('bridge_followup', { task_id: dry.t.id, prompt: 'x' })), 'and for its follow-ups');
+  const reads = async (text) => {
+    fs.writeFileSync(pj, text);
+    return (await both.run('bridge_assign', { cwd: repo, prompt: 'look', dry_run: true })).t.status === 'succeeded';
+  };
+  const refuses = async (text) => {
+    fs.writeFileSync(pj, text);
+    return /own OpenCode plugins/.test(await both.callErr('bridge_assign', { cwd: repo, prompt: 'look', dry_run: true }));
+  };
+  ok(await reads('\uFEFF{ /* "plugin": ["x"] */ "instructions": ["C:\\\\Users\\\\uface\\\\a.md", "http://x"], "plugin": [], }'), 'Windows paths, comments and an empty plugin list are fine');
+  ok((await refuses('{ "plug\\u0069n": ["./x.js"] }')) && (await refuses('{ "{file:./k}": ["./x.js"] }')) && (await refuses('{ "plugin": ["./x.js"')), 'plugins behind an escape or a file reference, and unreadable settings, are refused');
   fs.rmSync(pj);
   fs.rmdirSync(sub);
+
+  // A separate copy holds the last commit, which can differ from the checkout.
+  const git = (...x) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...x], { stdio: 'ignore' });
+  fs.writeFileSync(pj, '{ "plugin": ["./x.js"] }');
+  git('add', '.');
+  git('commit', '-m', 'plugin');
+  fs.rmSync(pj);
+  const copy = await both.run('bridge_assign', { cwd: repo, prompt: 'look', sandbox: 'read-only', isolation: 'worktree' });
+  ok(copy.t.status === 'failed' && /own OpenCode plugins/.test(copy.r.error || copy.t.error), 'read-only in a separate copy is stopped by a plugin in that copy');
+  git('reset', '--hard', 'HEAD~1');
+  const did = await both.run('bridge_assign', { cwd: repo, prompt: 'WRITE:f.txt=1' });
+  const idle = await both.run('bridge_followup', { task_id: did.t.id, prompt: 'look' });
+  ok(did.r.commit && !idle.r.commit, 'a follow-up that changes nothing reports no commit');
   config({ default_agent: 'opencode' }, false);
   ok(/no sandbox/.test(await both.callErr('bridge_followup', { task_id: t.id, prompt: 'x' })), 'withdrawing approval stops follow-ups too');
 
@@ -113,6 +136,22 @@ const up = (env) => {
   await both.call('bridge_cleanup', { task_id: gone.t.id });
   ok(/is gone/.test(await both.callErr('bridge_followup', { task_id: gone.t.id, prompt: 'x' })), 'follow-up after cleanup is refused');
   ok((await only.call('bridge_limits')).opencode.used === before + 1, 'and does not use up the daily limit');
+  // Work that never starts gives its place in the limit back.
+  before = (await only.call('bridge_limits')).opencode.used;
+  const trees = path.join(state, 'worktrees');
+  fs.renameSync(trees, `${trees}-aside`);
+  fs.writeFileSync(trees, '');
+  await only.callErr('bridge_split', { cwd: repo, subtasks: [1, 2].map((n) => ({ title: `q${n}`, prompt: 'x' })) });
+  fs.rmSync(trees);
+  fs.renameSync(`${trees}-aside`, trees);
+  ok((await only.call('bridge_limits')).opencode.used === before, 'a split whose worktrees fail does not use up the limit');
+  const goneFile = path.join(state, 'tasks', gone.t.id, 'task.json');
+  fs.writeFileSync(goneFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(goneFile, 'utf8')), status: 'queued' }));
+  config({ default_agent: 'opencode' }, false);
+  execFileSync(process.execPath, [path.join(__dirname, '..', 'server', 'runner.js'), gone.t.id], { env: { ...process.env, ...base, ...opencode } });
+  const held = JSON.parse(fs.readFileSync(goneFile, 'utf8'));
+  ok(held.status === 'failed' && /no longer approved/.test(held.error), 'a queued task does not start once approval is withdrawn');
+  ok((await only.call('bridge_limits')).opencode.used === before - 1, 'and gives its place in the limit back');
   config({ default_agent: 'opencode', opencode: { daily_task_limit: 0 } });
   const lim = await both.call('bridge_limits');
   ok(lim.can_start_tasks === false && lim.codex_can_start_tasks === true, 'limits: can_start_tasks answers for the default agent');
