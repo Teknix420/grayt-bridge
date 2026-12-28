@@ -65,7 +65,7 @@ const up = (env) => {
   ok(/^Did the task/.test(r.final_report) && !/Working on it/.test(r.final_report) && /MEMORY:/.test(r.final_report), 'report is the whole last message');
   ok(/--variant high/.test(r.final_report) && !/dangerous|--auto/.test(r.final_report), 'effort passed, nothing auto-approved');
   ok(/"external_directory":"deny"/.test(r.final_report) && /"webfetch":"deny"/.test(r.final_report), 'outside folders and web denied');
-  ok(/"edit":\{"\*":"allow","\*\*\/\*\.pem":"deny","\*\.pem":"deny"\}/.test(r.final_report), 'protected paths reach its edit rules');
+  ok(/"edit":\{"\*":"allow","\*\*\/\*\.pem":"deny","\*\*\/\*\.pem\/\*\*":"deny","\*\.pem":"deny"/.test(r.final_report), 'protected paths reach its edit rules');
   ok(r.usage.input_tokens === 250 && r.usage.output_tokens === 25 && r.usage.cached_input_tokens === 50, 'tokens added up');
   ok(r.commands[0] === 'ok ls' && r.files[0].endsWith('a.txt'), 'commands and files listed');
   ok((await only.call('memory_read', { scope: 'project', project: repo })).notes.some((n) => /fake opencode was here/.test(JSON.stringify(n))), 'MEMORY lines saved');
@@ -87,6 +87,14 @@ const up = (env) => {
   ok(/needs Codex/.test(await both.callErr('bridge_image', { cwd: repo, prompt: 'x', agent: 'opencode' })), 'images need Codex');
   const dry = await both.run('bridge_assign', { cwd: repo, prompt: 'look', dry_run: true });
   ok(!dry.t.worktree && /PERM \{"\*":"deny"/.test(dry.r.final_report), 'read-only work denies everything but reading');
+  const sub = path.join(repo, 'sub');
+  fs.mkdirSync(sub);
+  const pj = path.join(repo, 'opencode.jsonc');
+  fs.writeFileSync(pj, '{ // mine\n "plugins": ["./x.js"] }');
+  ok(/own OpenCode plugins/.test(await both.callErr('bridge_assign', { cwd: sub, prompt: 'look', dry_run: true })), 'read-only refused where the project (above the folder too) has plugins');
+  ok(/own OpenCode plugins/.test(await both.callErr('bridge_followup', { task_id: dry.t.id, prompt: 'x' })), 'and for its follow-ups');
+  fs.rmSync(pj);
+  fs.rmdirSync(sub);
   config({ default_agent: 'opencode' }, false);
   ok(/no sandbox/.test(await both.callErr('bridge_followup', { task_id: t.id, prompt: 'x' })), 'withdrawing approval stops follow-ups too');
 

@@ -23,6 +23,12 @@ function claimSlot() {
     if (!t || t.status !== 'queued') return 'gone';
     if (S.runningCount() >= S.maxParallel()) return false;
     const g = A.get(t.agent).allowance ? require('./limits').guard(S.loadConfig()) : { allowed: true };
+    const agent = A.get(t.agent);
+    if (!agent.sandboxed) {
+      // The user may have withdrawn approval while this task waited.
+      const rule = S.folderRule(t.approved_cwd || t.cwd, []);
+      if (!rule || rule[agent.name] !== true) Object.assign(g, { allowed: false, message: `${agent.label} is no longer approved for ${t.approved_cwd || t.cwd}.` });
+    }
     if (!g.allowed) {
       S.updateTask(id, { status: 'failed', error: g.message, finished_at: S.now() });
       return 'gone';

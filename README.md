@@ -148,8 +148,11 @@ approve yourself, in an interactive terminal:
 ```
 
 For `read-only` tasks (reviews, dry runs) it gets no command or editing tools at all.
-The project's own `opencode.json` and `.opencode` folder are ignored in these tasks, because they
-could loosen the rules or start programs. Your personal OpenCode settings still apply.
+
+The project's own OpenCode settings (`opencode.json`, `.opencode`) are ignored in all tasks, because
+they could loosen the rules. Its plugins are the exception: OpenCode runs those regardless. So a
+read-only task is refused in a project that has plugins, and an editing task there runs them, with
+the same reach as any other command. Your personal OpenCode settings always apply.
 
 **Daily limit.** OpenCode can't report what is left on an account, so tasks are counted instead.
 Follow-ups count; automatic fix-up turns don't. Models on your own PC (`ollama/...`) are free and

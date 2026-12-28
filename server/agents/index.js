@@ -82,13 +82,13 @@ function takeDaily(agent, model, cfg, n = 1) {
   if (agent.allowance || isFree(agent, model)) return;
   S.withLock(() => {
     const d = daily(cfg);
-    if (d.used + n > d.limit) {
+    if (n > 0 && d.used + n > d.limit) {
       throw new Error(
         `${agent.label} daily limit: ${d.used} of ${d.limit} tasks used today, and this needs ${n}. It starts again at midnight. ` +
           `Do the work yourself, or the user can raise opencode.daily_task_limit in ${S.CONFIG_FILE}. Local Ollama models don't count.`
       );
     }
-    fs.writeFileSync(DAILY, JSON.stringify({ date: today(), opencode: d.used + n }));
+    fs.writeFileSync(DAILY, JSON.stringify({ date: today(), opencode: Math.max(0, d.used + n) }));
   });
 }
 

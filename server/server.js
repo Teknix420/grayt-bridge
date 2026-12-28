@@ -693,6 +693,13 @@ function unsandboxedGate(agent, rule, cwd, sandbox) {
     );
   }
   if (sandbox === 'danger-full-access') throw new Error(`${agent.label} has no "danger-full-access" mode. Use workspace-write or read-only.`);
+  const plugins = sandbox === 'read-only' && agent.projectPlugins(cwd);
+  if (plugins) {
+    throw new Error(
+      `This project has its own ${agent.label} plugins (${plugins}). ${agent.label} would run them, so a read-only task could still change things. ` +
+        'Use Codex for this one, review it yourself, or ask the user about an editing task on a separate branch.'
+    );
+  }
 }
 
 // Checks shared by every task-starting tool: folder approved, agent chosen, sandbox allowed, usage above floor.
@@ -956,7 +963,14 @@ const handlers = {
     // A worktree default from config.json falls back to working in place where there is no git repo to branch from.
     if (isolation === 'worktree' && !a.isolation && !canWorktree(p.cwd)) isolation = 'none';
     A.takeDaily(p.agent, p.model, p.cfg);
-    if (isolation === 'worktree' && !a.dry_run) Object.assign(task, makeWorktree(task, p.cwd));
+    if (isolation === 'worktree' && !a.dry_run) {
+      try {
+        Object.assign(task, makeWorktree(task, p.cwd));
+      } catch (e) {
+        A.takeDaily(p.agent, p.model, p.cfg, -1); // nothing ran: give the slot back
+        throw e;
+      }
+    }
     if (p.cfg.review_required !== false && !a.dry_run) task.review = 'pending';
     launch(task, preamble(task, { template: a.template, memoryText: memoryFor(a, p) }) + a.prompt);
     return finishCall(task.id, a.wait_seconds, p.gate);

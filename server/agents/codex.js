@@ -3,7 +3,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { onPath } = require('./find');
+const { onPath, start } = require('./find');
 
 // How to start it: { cmd, pre, shell }, or null when it is not installed.
 function resolve() {
@@ -13,8 +13,8 @@ function resolve() {
     const js = path.join(process.env.APPDATA, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
     if (fs.existsSync(js)) return { cmd: process.execPath, pre: [js] };
   }
-  if (!onPath('codex')) return null;
-  return { cmd: process.platform === 'win32' ? 'codex.cmd' : 'codex', pre: [], shell: process.platform === 'win32' };
+  const found = onPath('codex');
+  return found && start(found);
 }
 
 function buildArgs(t, { resultFile }) {

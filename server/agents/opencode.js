@@ -9,7 +9,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { onPath } = require('./find');
+const { onPath, start } = require('./find');
 
 const AGENT = 'grayt-bridge';
 
@@ -23,7 +23,9 @@ function resolve() {
   for (const file of known) if (fs.existsSync(file)) return { cmd: file, pre: [] };
   const found = onPath('opencode');
   if (!found) return null;
-  return /\.(cmd|bat)$/i.test(found) ? { cmd: 'opencode.cmd', pre: [], shell: true } : { cmd: found, pre: [] };
+  // npm's shim has the real program beside it, wherever npm keeps its global packages.
+  const real = path.join(path.dirname(found), 'node_modules', 'opencode-ai', 'bin', 'opencode.exe');
+  return start(/\.cmd$/i.test(found) && fs.existsSync(real) ? real : found);
 }
 
 function buildArgs(t, { shell }) {
@@ -55,16 +57,41 @@ function permissions(t) {
   if (readOnly) return { ...rules, glob: 'allow', grep: 'allow', list: 'allow' };
   const edit = { '*': 'allow' };
   for (const g of t.protected_paths || []) {
-    const glob = String(g).replace(/\\/g, '/').replace(/^\.\//, '');
-    edit[glob] = 'deny';
-    if (glob.startsWith('**/')) edit[glob.slice(3)] = 'deny';
+    const glob = String(g).replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+    // A plain folder name protects everything in it, as bridge_result's own check does.
+    for (const p of glob.startsWith('**/') ? [glob, glob.slice(3)] : [glob]) {
+      edit[p] = 'deny';
+      edit[`${p}/**`] = 'deny';
+    }
   }
   return { ...rules, edit };
 }
 
+// OpenCode loads plugins (JavaScript that runs at once) from the project even with --pure and
+// OPENCODE_DISABLE_PROJECT_CONFIG (seen in 1.19.6). That would break the read-only promise, so the
+// server refuses read-only tasks where it finds any. Returns the file or folder, or null.
+function projectPlugins(cwd) {
+  for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
+    const own = path.join(dir, '.opencode');
+    for (const name of ['plugin', 'plugins']) {
+      const folder = path.join(own, name);
+      try {
+        if (fs.readdirSync(folder).some((f) => /\.[jt]s$/i.test(f))) return folder;
+      } catch {}
+    }
+    for (const file of [dir, own].flatMap((d) => [path.join(d, 'opencode.json'), path.join(d, 'opencode.jsonc')])) {
+      try {
+        // Also stop on escaped letters, which could spell the key another way.
+        if (/"plugins?"|\\u/i.test(fs.readFileSync(file, 'utf8'))) return file;
+      } catch {}
+    }
+    // OpenCode looks up to the top of the repository, or of the drive when there is none.
+    if (fs.existsSync(path.join(dir, '.git')) || path.dirname(dir) === dir) return null;
+  }
+}
+
 // OpenCode merges this over the user's own config, with the rules on a dedicated agent. The project's
-// config is not loaded at all: it could loosen the rules, or start programs (MCP servers) by itself,
-// even in a read-only task.
+// settings are not loaded: they could loosen the rules, or start programs (MCP servers).
 function env(t) {
   let base = {};
   try {
@@ -123,5 +150,6 @@ module.exports = {
   buildArgs,
   env,
   permissions,
+  projectPlugins,
   readEvent,
 };
