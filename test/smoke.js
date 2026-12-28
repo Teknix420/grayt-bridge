@@ -1,4 +1,4 @@
-// End-to-end smoke test: starts the MCP server over stdio and drives a real (tiny) the agent task.
+// End-to-end smoke test: starts the MCP server over stdio and drives a real (tiny) agent task.
 // Usage: node test/smoke.js [--offline]
 'use strict';
 
@@ -19,8 +19,20 @@ fs.writeFileSync(
   JSON.stringify({ allowed_folders: [{ path: work }], max_parallel: 2, default_effort: 'low' })
 );
 
+// Offline: a stand-in agent and a made-up usage log, so the result doesn't depend on this PC.
+const offlineEnv = {};
+if (offline) {
+  const now = new Date().toISOString();
+  const day = path.join(home, 'codex', 'sessions', ...now.slice(0, 10).split('-'));
+  fs.mkdirSync(day, { recursive: true });
+  const rl = { primary: { used_percent: 10, window_minutes: 10080, resets_at: Math.floor(Date.now() / 1000) + 86400 } };
+  fs.writeFileSync(path.join(day, 's.jsonl'), JSON.stringify({ timestamp: now, payload: { rate_limits: rl } }) + '\n');
+  offlineEnv.CODEX_HOME = path.join(home, 'codex');
+  offlineEnv.GRAYT_BRIDGE_AGENT_JS = path.join(__dirname, 'fake-agent.js');
+}
+
 const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'server.js')], {
-  env: { ...process.env, GRAYT_BRIDGE_HOME: path.join(home, 'state') },
+  env: { ...process.env, ...offlineEnv, GRAYT_BRIDGE_HOME: path.join(home, 'state') },
   stdio: ['pipe', 'pipe', 'inherit'],
 });
 

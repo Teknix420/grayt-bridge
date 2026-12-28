@@ -1,12 +1,12 @@
 {
   "name": "grayt-bridge-local",
   "owner": { "name": "Pastor Gray" },
-  "metadata": { "description": "Local marketplace for the Grayt Bridge plugin.", "version": "0.6.1" },
+  "metadata": { "description": "Local marketplace for the Grayt Bridge plugin.", "version": "0.7.0" },
   "plugins": [
     {
       "name": "grayt-bridge",
-      "description": "Hand coding and image tasks to the OpenAI Codex CLI on this PC.",
-      "version": "0.6.1",
+      "description": "Hand coding and image tasks to the OpenAI Codex CLI or OpenCode on this PC.",
+      "version": "0.7.0",
       "source": "./"
     }
   ]

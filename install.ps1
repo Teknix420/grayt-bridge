@@ -1,6 +1,6 @@
 # Grayt Bridge setup, in one step: creates your config (if missing), runs the self-test, and
-# registers + installs the plugin in Claude Code. It does not change Codex's settings.
-#   .\install.ps1                 first install: Codex works in whatever project Claude Code has open
+# registers + installs the plugin in Claude Code. It does not change Codex's or OpenCode's settings.
+#   .\install.ps1                 first install: agents work in whatever project Claude Code has open
 #   .\install.ps1 -Folder D:\Code  also approve D:\Code (and everything under it) for any session
 #   .\install.ps1 -Update         pick up a new version after pulling/editing this folder
 #   .\install.ps1 -SkipRegister   only config + self-test
@@ -11,7 +11,10 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $stateDir = if ($env:GRAYT_BRIDGE_HOME) { $env:GRAYT_BRIDGE_HOME } else { Join-Path $HOME ".grayt-bridge" }
 $config = Join-Path $stateDir "config.json"
 
-foreach ($tool in "node", "git", "codex") {
+if (-not (Get-Command codex -ErrorAction SilentlyContinue) -and -not (Get-Command opencode -ErrorAction SilentlyContinue)) {
+  Write-Warning "Neither codex nor opencode was found on PATH. Install at least one: npm install -g @openai/codex, or npm install -g opencode-ai."
+}
+foreach ($tool in "node", "git") {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { Write-Warning "$tool was not found on PATH." }
 }
 
@@ -34,7 +37,7 @@ if (Test-Path $config) {
   $json = $cfg | ConvertTo-Json -Depth 5
   [System.IO.File]::WriteAllText($config, $json, (New-Object System.Text.UTF8Encoding $false))
   $what = if ($Folder) { "the project Claude Code has open, plus $Folder" } else { "the project Claude Code has open" }
-  Write-Host "Created $config (Codex may work in $what). See config.example.json for every option."
+  Write-Host "Created $config (agents may work in $what). See config.example.json for every option."
 }
 
 Write-Host "`nSelf-test:"

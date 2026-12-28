@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Grayt Bridge MCP server (stdio, no dependencies).
-// Lets Claude sessions hand coding tasks to the local Codex CLI and collect the results.
+// Lets Claude sessions hand coding tasks to the AI programs on this PC (Codex, OpenCode) and collect the results.
 'use strict';
 
 const fs = require('fs');
@@ -10,8 +10,9 @@ const S = require('./store');
 const M = require('./memory');
 const TEMPLATES = require('./templates');
 const L = require('./limits');
+const A = require('./agents');
 
-const VERSION = '0.2.0';
+const VERSION = require('../package.json').version;
 const RUNNER = path.join(__dirname, 'runner.js');
 const MAX_WAIT = 540;
 
@@ -114,9 +115,10 @@ function brief(t) {
     title: t.title,
     status: t.status,
     cwd: t.cwd,
+    agent: t.agent || 'codex',
     effort: t.effort,
     ...(t.effort_requested ? { effort_note: `Asked for ${t.effort_requested}; lowered to ${t.effort} by max_effort in config.json.` } : {}),
-    model: t.model || '(Codex default)',
+    model: t.model || `(${A.get(t.agent).label} default)`,
     sandbox: t.sandbox,
     requested_by: t.requested_by || null,
     parent_task: t.parent_task || null,
@@ -164,14 +166,11 @@ function readEvents(id) {
 function activity(id) {
   const commands = [];
   const files = new Set();
+  const adapter = A.get((S.readTask(id) || {}).agent);
   for (const ev of readEvents(id)) {
-    if (ev.type !== 'item.completed' || !ev.item) continue;
-    const it = ev.item;
-    if (it.type === 'command_execution') {
-      commands.push(`${it.exit_code === 0 ? 'ok ' : `exit ${it.exit_code} `}${String(it.command || '').slice(0, 200)}`);
-    } else if (it.type === 'file_change' && Array.isArray(it.changes)) {
-      for (const c of it.changes) files.add(`${c.kind || 'change'} ${c.path}`);
-    }
+    const { command: c, files: f } = adapter.readEvent(ev);
+    if (c) commands.push(`${c.exit === 0 ? 'ok ' : `exit ${c.exit} `}${c.text.slice(0, 200)}`);
+    for (const x of f || []) files.add(x);
   }
   return { commands, files: [...files] };
 }
@@ -222,10 +221,15 @@ const CHECK_PROPS = {
   check_command: {
     type: 'string',
     description:
-      'Test/lint command to run in the task folder when Codex finishes (e.g. "npm test"). On failure Codex gets one automatic fix-up turn (check_retries in config). Default: the folder\'s check_command from config.',
+      'Test/lint command to run in the task folder when the agent finishes (e.g. "npm test"). On failure the agent gets one automatic fix-up turn (check_retries in config). Default: the folder\'s check_command from config.',
   },
   check: { type: 'boolean', description: 'false skips the check command for this task.' },
 };
+const AGENT_PROPS = {
+  agent: { type: 'string', enum: A.NAMES, description: 'Which AI does the work. Leave it out to use the user\'s default; pass it only when the user named one.' },
+  model: { type: 'string', description: 'Optional model override; omit for the configured default. OpenCode models are written provider/model, e.g. "ollama/qwen3-coder" for a free model on this PC.' },
+};
+
 const USER_APPROVED = {
   type: 'boolean',
   description: 'Set true only after the user approved this task when the approval gate asked for it (large estimated cost/time or xhigh effort).',
@@ -235,15 +239,15 @@ const TOOLS = [
   {
     name: 'bridge_assign',
     description:
-      'Hand a coding task to the OpenAI Codex CLI ("Codex" below) running on this PC. Runs in the background; returns a task id at once (or waits up to wait_seconds). Give Codex a self-contained brief: goal, files, constraints, and how to verify. You must review and test what Codex changes before reporting it as done.',
+      'Hand a coding task to an AI coding program on this PC: the OpenAI Codex CLI or OpenCode (the "agent" below). OpenCode has no sandbox: it needs the user\'s approval per project and always edits on a separate branch. Runs in the background; returns a task id at once (or waits up to wait_seconds). Give the agent a self-contained brief: goal, files, constraints, and how to verify. You must review and test what it changes before reporting it as done.',
     inputSchema: {
       type: 'object',
       properties: {
-        prompt: { type: 'string', description: 'The full task brief for Codex.' },
-        cwd: { type: 'string', description: 'Absolute path of the folder Codex should work in. Omit it to use the project Claude Code has open right now.' },
+        prompt: { type: 'string', description: 'The full task brief for the agent.' },
+        cwd: { type: 'string', description: 'Absolute path of the folder the agent should work in. Omit it to use the project Claude Code has open right now.' },
         title: { type: 'string', description: 'Short label for the task list.' },
         effort: { type: 'string', enum: S.EFFORTS, description: effortDesc },
-        model: { type: 'string', description: 'Optional model override; omit to use Codex\'s configured default.' },
+        ...AGENT_PROPS,
         sandbox: {
           type: 'string',
           enum: S.SANDBOXES,
@@ -258,10 +262,10 @@ const TOOLS = [
           type: 'string',
           enum: ['none', 'worktree'],
           description:
-            '"none" (default unless the user set default_isolation): Codex edits cwd directly. "worktree": Codex works in a new git worktree on branch bridge/<task id>, leaving your checkout untouched; merge the branch after review. Needs a git repo with a commit.',
+            '"none" (default unless the user set default_isolation): the agent edits cwd directly. "worktree" (always used when OpenCode edits): the agent works in a new git worktree on branch bridge/<task id>, leaving your checkout untouched; merge the branch after review. Needs a git repo with a commit.',
         },
         include_memory: { type: 'boolean', description: 'Inject shared global + project memory into the brief (default true).' },
-        dry_run: { type: 'boolean', description: 'Read-only: Codex plans the change and reports what it would do, changing nothing.' },
+        dry_run: { type: 'boolean', description: 'Read-only: the agent plans the change and reports what it would do, changing nothing.' },
         requested_by: { type: 'string', description: 'Who is assigning (e.g. thread or project name), for the task list.' },
         wait_seconds: { type: 'number', description: `Optionally block up to this many seconds (max ${MAX_WAIT}) for the task to finish.` },
         ...CHECK_PROPS,
@@ -273,7 +277,7 @@ const TOOLS = [
   {
     name: 'bridge_split',
     description:
-      'Fan one plan out into 2-8 independent Codex subtasks that run in parallel, each in its own git worktree and branch from the same commit. When they finish, review each, then call bridge_merge to combine the branches on one integration branch. Only split work whose parts do not depend on each other.',
+      'Fan one plan out into 2-8 independent subtasks that run in parallel, each in its own git worktree and branch from the same commit. When they finish, review each, then call bridge_merge to combine the branches on one integration branch. Only split work whose parts do not depend on each other.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -296,6 +300,7 @@ const TOOLS = [
           },
         },
         effort: { type: 'string', enum: S.EFFORTS, description: effortDesc },
+        ...AGENT_PROPS,
         requested_by: { type: 'string' },
         ...CHECK_PROPS,
         user_approved: USER_APPROVED,
@@ -319,7 +324,7 @@ const TOOLS = [
   {
     name: 'bridge_second_opinion',
     description:
-      'Ask Codex for an independent, read-only review of a diff (by default your uncommitted changes in cwd; or everything since base). Codex reports findings by severity with file:line and a failing scenario. Weigh its findings yourself: it can be wrong.',
+      'Ask the agent for an independent, read-only review of a diff (by default your uncommitted changes in cwd; or everything since base). It reports findings by severity with file:line and a failing scenario. Weigh its findings yourself: it can be wrong.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -327,6 +332,7 @@ const TOOLS = [
         base: { type: 'string', description: 'Git ref to diff against (e.g. main, HEAD~3). Default: HEAD (uncommitted changes only).' },
         focus: { type: 'string', description: 'What to look hardest at, and what the change is meant to do.' },
         effort: { type: 'string', enum: S.EFFORTS, description: 'Default high.' },
+        ...AGENT_PROPS,
         requested_by: { type: 'string' },
         wait_seconds: { type: 'number' },
         user_approved: USER_APPROVED,
@@ -343,7 +349,7 @@ const TOOLS = [
         task_id: { type: 'string' },
         group: { type: 'string', description: 'A merged bridge_split group: opens a PR from its integration branch.' },
         title: { type: 'string' },
-        body: { type: 'string', description: 'PR description. Default: Codex\'s report and your review notes.' },
+        body: { type: 'string', description: 'PR description. Default: the agent\'s report and your review notes.' },
         base: { type: 'string', description: 'Branch to merge into. Default: the remote\'s default branch.' },
         remote: { type: 'string', description: 'Default origin.' },
         draft: { type: 'boolean' },
@@ -360,6 +366,7 @@ const TOOLS = [
       properties: {
         effort: { type: 'string', enum: S.EFFORTS },
         template: { type: 'string', enum: Object.keys(TEMPLATES) },
+        agent: AGENT_PROPS.agent,
         kind: { type: 'string', enum: ['code', 'image'] },
         count: { type: 'number', description: 'Number of tasks (e.g. subtasks in a split). Default 1.' },
       },
@@ -399,24 +406,24 @@ const TOOLS = [
   {
     name: 'bridge_rollback',
     description:
-      'Undo a finished Codex task by restoring the folder to the snapshot taken just before it ran (files it added are removed). Refuses if later Codex tasks changed the same repo, unless force is true.',
+      'Undo a finished task by restoring the folder to the snapshot taken just before it ran (files it added are removed). Refuses if later tasks changed the same repo, unless force is true.',
     inputSchema: { type: 'object', properties: { task_id: { type: 'string' }, force: { type: 'boolean' } }, required: ['task_id'] },
   },
   {
     name: 'bridge_limits',
     description:
-      'Codex\'s remaining usage allowance (percent left, reset time) and whether new tasks may start. New tasks are refused under the configured floor (default 5%). Check this before planning a lot of Codex work.',
+      'Which agents are installed, Codex\'s remaining usage allowance (percent left, reset time), OpenCode\'s daily task limit, and whether new tasks may start. Codex tasks are refused under the configured floor (default 5%). Check this before planning a lot of work.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'bridge_selftest',
-    description: 'Check the setup: Codex CLI, config, approved folders, usage data, git, Python/Pillow, state folder.',
+    description: 'Check the setup: Codex and OpenCode CLIs, config, approved folders, usage data, git, Python/Pillow, state folder.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'bridge_review',
     description:
-      'Record your review of a finished Codex task after you have read the diff and run the tests. "approved" requires saying how you tested it. Use bridge_followup to send fixes back to Codex for "changes_requested".',
+      'Record your review of a finished task after you have read the diff and run the tests. "approved" requires saying how you tested it. Use bridge_followup to send fixes back for "changes_requested".',
     inputSchema: {
       type: 'object',
       properties: {
@@ -435,7 +442,7 @@ const TOOLS = [
   },
   {
     name: 'bridge_usage',
-    description: 'Token usage of Codex tasks, totalled and per task, optionally since a date.',
+    description: 'Token usage of tasks, totalled and per task, optionally since a date.',
     inputSchema: {
       type: 'object',
       properties: { since: { type: 'string', description: 'ISO date, e.g. 2026-12-01.' }, per_task: { type: 'boolean' } },
@@ -453,7 +460,7 @@ const TOOLS = [
   {
     name: 'memory_read',
     description:
-      'Read shared memory notes that Claude and Codex both use. scope "global" = all projects; "project" = notes for the repo/folder given in project. Omit key to read all notes in the scope.',
+      'Read shared memory notes that Claude and the agents all use. scope "global" = all projects; "project" = notes for the repo/folder given in project. Omit key to read all notes in the scope.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -467,7 +474,7 @@ const TOOLS = [
   {
     name: 'memory_write',
     description:
-      'Save a shared memory note (Markdown). Use for lasting facts: conventions, commands, decisions, gotchas. mode "append" adds a dated bullet; "replace" overwrites the note. Notes are injected into future Codex tasks.',
+      'Save a shared memory note (Markdown). Use for lasting facts: conventions, commands, decisions, gotchas. mode "append" adds a dated bullet; "replace" overwrites the note. Notes are injected into future tasks.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -493,7 +500,7 @@ const TOOLS = [
   {
     name: 'bridge_followup',
     description:
-      'Send a follow-up instruction to a finished Codex task, continuing the same Codex conversation (e.g. "fix the failing test you introduced"). Creates a new task id linked to the original.',
+      'Send a follow-up instruction to a finished task, continuing the same conversation with the same agent (e.g. "fix the failing test you introduced"). Creates a new task id linked to the original.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -507,7 +514,7 @@ const TOOLS = [
   },
   {
     name: 'bridge_status',
-    description: 'Show one Codex task\'s status, or list recent tasks (newest first) when task_id is omitted.',
+    description: 'Show one task\'s status, or list recent tasks (newest first) when task_id is omitted.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -519,7 +526,7 @@ const TOOLS = [
   },
   {
     name: 'bridge_wait',
-    description: `Wait up to timeout_seconds (default 300, max ${MAX_WAIT}) for a Codex task to finish, then return its status. Call again if it is still running.`,
+    description: `Wait up to timeout_seconds (default 300, max ${MAX_WAIT}) for a task to finish, then return its status. Call again if it is still running.`,
     inputSchema: {
       type: 'object',
       properties: { task_id: { type: 'string' }, timeout_seconds: { type: 'number' } },
@@ -529,26 +536,26 @@ const TOOLS = [
   {
     name: 'bridge_result',
     description:
-      'Get a Codex task\'s final report, the commands it ran, files it changed, and the folder\'s git status, for review. Works on running tasks too (partial).',
+      'Get a task\'s final report, the commands it ran, files it changed, and the folder\'s git status, for review. Works on running tasks too (partial).',
     inputSchema: {
       type: 'object',
       properties: {
         task_id: { type: 'string' },
-        include_log: { type: 'boolean', description: 'Also include the tail of Codex\'s stderr log.' },
+        include_log: { type: 'boolean', description: 'Also include the tail of the agent\'s stderr log.' },
       },
       required: ['task_id'],
     },
   },
   {
     name: 'bridge_cancel',
-    description: 'Cancel a queued or running Codex task (kills the Codex process tree).',
+    description: 'Cancel a queued or running task (kills the agent\'s process tree).',
     inputSchema: { type: 'object', properties: { task_id: { type: 'string' } }, required: ['task_id'] },
   },
 ];
 
 // ---------- Claude's current project ----------
 // Asked of Claude Code at call time (MCP roots/list), so when Claude moves to another project
-// Codex follows. Older clients without roots: CLAUDE_PROJECT_DIR, which Claude Code sets for the
+// the agents follow. Older clients without roots: CLAUDE_PROJECT_DIR, which Claude Code sets for the
 // server when it starts it.
 let clientRoots = false; // client declared the roots capability
 let rootsCache = null; // { roots: [...] } until Claude Code says the list changed
@@ -666,14 +673,32 @@ const ASSET_PRESETS = {
   web: { images_dir: 'public/images/generated', naming: '{name}-{nn}' },
 };
 
-// Refuses when Codex usage is under the floor; otherwise returns any warning to pass on.
-function usageGate(cfg) {
+// Refuses when the agent's usage is under the floor (Codex only: it alone reports what is left);
+// otherwise returns any warning to pass on.
+function usageGate(cfg, agent) {
+  if (!agent.allowance) return null;
   const g = L.guard(cfg);
   if (!g.allowed) throw new Error(g.message);
   return [g.warning, g.stale].filter(Boolean).join(' ') || null;
 }
 
-// Checks shared by every task-starting tool: folder approved, sandbox allowed, usage above floor.
+// An agent without an OS sandbox needs the user's own go-ahead for the folder, and has no
+// "full access" mode to ask for.
+function unsandboxedGate(agent, rule, cwd, sandbox) {
+  if (agent.sandboxed) return;
+  if (!rule || rule[agent.name] !== true) {
+    throw new Error(
+      `${agent.label} has no sandbox, so the user must approve it once for this project: ${cwd}\n` +
+        `Ask them to run, in PowerShell from the Grayt Bridge folder: .\\folders.ps1 ${agent.name} "${cwd}" on (or set "${agent.name}": true on the folder in ${S.CONFIG_FILE}). Do not run that command yourself.`
+    );
+  }
+  if (sandbox === 'danger-full-access') throw new Error(`${agent.label} has no "danger-full-access" mode. Use workspace-write or read-only.`);
+  // The runner checks again just before it starts, in the folder the task really runs in.
+  const problem = sandbox === 'read-only' && agent.readOnlyProblem(cwd);
+  if (problem) throw new Error(problem);
+}
+
+// Checks shared by every task-starting tool: folder approved, agent chosen, sandbox allowed, usage above floor.
 // cwdIn defaults to Claude's current project. Folders are approved by the user's allowed_folders
 // list, or by being inside the project Claude Code has open (unless follow_claude_project is false).
 async function prepare(a, cwdIn, sandbox) {
@@ -685,7 +710,7 @@ async function prepare(a, cwdIn, sandbox) {
   if (!rule) {
     const follow = cfg.follow_claude_project === false ? ' (following Claude\'s project is turned off)' : project.roots.length ? '' : ' (Claude Code reported no current project)';
     throw new Error(
-      `Folder not approved for Codex: ${cwd}\nApproved folders: ${cfg.allowed_folders.map((f) => f.path).join(', ') || '(none)'}\n` +
+      `Folder not approved: ${cwd}\nApproved folders: ${cfg.allowed_folders.map((f) => f.path).join(', ') || '(none)'}\n` +
         `Claude's current project: ${project.roots.join(', ') || '(none)'}${follow}\n` +
         `Ask the user to approve it themselves by running, in PowerShell from the Grayt Bridge folder: .\\folders.ps1 add "${cwd}" (or edit "allowed_folders" in ${S.CONFIG_FILE}). Do not run that command yourself.`
     );
@@ -693,8 +718,11 @@ async function prepare(a, cwdIn, sandbox) {
   if (sandbox === 'danger-full-access' && !rule.allow_full_access) {
     throw new Error(`sandbox "danger-full-access" is not allowed for ${rule.path} (set allow_full_access in ${S.CONFIG_FILE}).`);
   }
-  const gate = usageGate(cfg);
-  return { cwd, cfg, rule, sandbox, gate, roots: project.roots };
+  const agent = A.pick(a.agent, cfg);
+  unsandboxedGate(agent, rule, cwd, sandbox);
+  const model = A.modelFor(agent, a.model, cfg);
+  const gate = usageGate(cfg, agent);
+  return { cwd, cfg, rule, sandbox, gate, agent, model, roots: project.roots };
 }
 
 function baseTask(a, p, extra) {
@@ -703,7 +731,9 @@ function baseTask(a, p, extra) {
     title: a.title || String(a.prompt).trim().split('\n')[0].slice(0, 80),
     status: 'queued',
     cwd: p.cwd,
-    model: a.model || p.cfg.default_model || null,
+    approved_cwd: p.cwd, // cwd moves into the worktree when there is one
+    agent: p.agent.name,
+    model: p.model,
     sandbox: p.sandbox,
     requested_by: a.requested_by || null,
     memory_project: M.projectRoot(p.cwd),
@@ -723,7 +753,7 @@ async function finishCall(id, waitSeconds, warning) {
   const t = waitSeconds ? await waitFor(id, waitSeconds) : mustTask(id);
   const out = { task: brief(t), note: hint(t) };
   // A finished task has refreshed the usage snapshot, so re-check instead of passing on a stale note.
-  if (warning && !['queued', 'running'].includes(t.status)) {
+  if (warning && A.get(t.agent).allowance && !['queued', 'running'].includes(t.status)) {
     const g = L.guard(S.loadConfig());
     warning = g.warning || null;
   }
@@ -791,11 +821,12 @@ function median(xs) {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
-function estimate({ effort, template, kind }) {
+function estimate({ effort, template, kind, agent }) {
+  agent = agent || 'codex';
   effort = checkEffort(effort);
   kind = kind || 'code';
   const done = S.listTasks().filter(
-    (t) => t.status === 'succeeded' && t.started_at && t.finished_at && t.effort === effort && (t.kind || 'code') === kind
+    (t) => t.status === 'succeeded' && t.started_at && t.finished_at && t.effort === effort && (t.kind || 'code') === kind && (t.agent || 'codex') === agent
   );
   let pool = done;
   const sameTpl = template ? done.filter((t) => t.template === template) : [];
@@ -808,13 +839,15 @@ function estimate({ effort, template, kind }) {
   const g = GUESS[effort];
   const enough = secs.length >= 3;
   return {
+    agent,
     effort,
     template: template || null,
     kind,
     minutes: Math.round(((enough ? median(secs) : g.seconds) / 60) * 10) / 10,
     tokens: Math.round(toks.length >= 3 ? median(toks) : g.tokens),
-    usage_percent: Math.round((pct.length >= 3 ? median(pct) : g.usage_percent) * 10) / 10,
-    basis: enough ? `median of ${pool.length} past ${effort} tasks on this PC` : `built-in guess (fewer than 3 past ${effort} tasks)`,
+    // Only Codex reports a share of an allowance; other agents have a daily task limit instead.
+    usage_percent: A.get(agent).allowance ? Math.round((pct.length >= 3 ? median(pct) : g.usage_percent) * 10) / 10 : 0,
+    basis: enough ? `median of ${pool.length} past ${effort} ${A.get(agent).label} tasks on this PC` : `built-in guess (fewer than 3 past ${effort} ${A.get(agent).label} tasks)`,
   };
 }
 
@@ -846,7 +879,7 @@ function approvalGate(cfg, ests, a) {
   const { total, reasons } = gateCheck(cfg, ests);
   if (reasons.length && a.user_approved !== true) {
     throw new Error(
-      `This needs the user's OK first (${reasons.join('; ')}). Estimate: ${total.tasks} task(s), ~${total.minutes} min, ~${total.tokens} tokens, ~${total.usage_percent}% of Codex usage. ` +
+      `This needs the user's OK first (${reasons.join('; ')}). Estimate: ${total.tasks} task(s), ~${total.minutes} min, ~${total.tokens} tokens${total.usage_percent ? `, ~${total.usage_percent}% of Codex usage` : ''}. ` +
         'Ask the user, and call again with user_approved: true only after they say yes.'
     );
   }
@@ -894,6 +927,16 @@ function runShell(cmd, cwd, minutes) {
   }
 }
 
+function codexUsage() {
+  const u = L.read();
+  return u.known ? `${u.remaining_percent}% remaining, resets ${u.resets_at}` : 'unknown';
+}
+
+function openCodeToday(cfg) {
+  const d = A.daily(cfg);
+  return `${d.used} of ${d.limit} tasks used today (local Ollama models don't count)`;
+}
+
 const handlers = {
   async bridge_assign(a) {
     if (!a.prompt || !String(a.prompt).trim()) throw new Error('prompt is required.');
@@ -906,12 +949,24 @@ const handlers = {
       dry_run: !!a.dry_run,
       ...checkFor(a, p),
     });
-    if (!a.dry_run) approvalGate(p.cfg, [estimate({ effort: task.effort, template: task.template })], a);
-    let isolation = a.isolation || p.cfg.default_isolation || 'none';
+    if (!a.dry_run) approvalGate(p.cfg, [estimate({ effort: task.effort, template: task.template, agent: task.agent })], a);
+    // Without a sandbox, edits only ever happen on a separate branch.
+    const mustIsolate = !p.agent.sandboxed && p.sandbox !== 'read-only';
+    if (mustIsolate && a.isolation === 'none') throw new Error(`${p.agent.label} has no sandbox, so it edits only in a separate worktree. Leave isolation out, or use "worktree".`);
+    if (mustIsolate && !canWorktree(p.cwd)) throw new Error(`${p.agent.label} edits only on a separate branch, so this folder must be a git repository with at least one commit: ${p.cwd}`);
+    let isolation = mustIsolate ? 'worktree' : a.isolation || p.cfg.default_isolation || 'none';
     if (!['none', 'worktree'].includes(isolation)) throw new Error('isolation must be "none" or "worktree" (check default_isolation in config.json).');
     // A worktree default from config.json falls back to working in place where there is no git repo to branch from.
     if (isolation === 'worktree' && !a.isolation && !canWorktree(p.cwd)) isolation = 'none';
-    if (isolation === 'worktree' && !a.dry_run) Object.assign(task, makeWorktree(task, p.cwd));
+    const day = A.takeDaily(p.agent, p.model, p.cfg);
+    if (isolation === 'worktree' && !a.dry_run) {
+      try {
+        Object.assign(task, makeWorktree(task, p.cwd));
+      } catch (e) {
+        A.giveBackDaily(p.agent, p.model, day); // nothing ran
+        throw e;
+      }
+    }
     if (p.cfg.review_required !== false && !a.dry_run) task.review = 'pending';
     launch(task, preamble(task, { template: a.template, memoryText: memoryFor(a, p) }) + a.prompt);
     return finishCall(task.id, a.wait_seconds, p.gate);
@@ -919,7 +974,9 @@ const handlers = {
 
   async bridge_image(a) {
     if (!a.prompt || !String(a.prompt).trim()) throw new Error('prompt is required.');
-    const p = await prepare(a, a.cwd, 'read-only');
+    // Only Codex can make images, whatever the default agent is.
+    if (a.agent && !A.get(a.agent).images) throw new Error(`${A.get(a.agent).label} can't generate images; this needs Codex.`);
+    const p = await prepare({ ...a, agent: 'codex' }, a.cwd, 'read-only');
     const presets = { ...ASSET_PRESETS, ...(p.cfg.asset_presets || {}) };
     const presetName = a.asset_preset || p.rule.asset_preset || p.cfg.default_asset_preset || 'default';
     const preset = presets[presetName];
@@ -964,10 +1021,17 @@ const handlers = {
   async bridge_followup(a) {
     const parent = mustTask(a.task_id);
     if (!S.FINAL.includes(parent.status)) throw new Error(`Task ${parent.id} is still ${parent.status}; wait for it first.`);
-    if (!parent.session_id) throw new Error(`Task ${parent.id} has no Codex session to continue (it may have failed to start).`);
+    if (!parent.session_id) throw new Error(`Task ${parent.id} has no session to continue (it may have failed to start).`);
     const fcfg = S.loadConfig();
-    const gate = usageGate(fcfg);
-    const inherit = ['cwd', 'model', 'sandbox', 'requested_by', 'memory_project', 'network', 'branch', 'worktree', 'base_commit', 'repo', 'protected_paths', 'kind', 'image', 'check_command', 'check_retries', 'group'];
+    const agent = A.get(parent.agent);
+    if (!agent.resolve()) throw new Error(`${agent.label} is not installed on this PC any more.`);
+    if (!fs.existsSync(parent.cwd)) throw new Error(`The folder task ${parent.id} worked in is gone (cleaned up?): ${parent.cwd}. Start a new task instead.`);
+    // The approval may have been withdrawn since the first task.
+    const home = parent.repo || parent.cwd;
+    unsandboxedGate(agent, S.folderRule(parent.approved_cwd || home, []), parent.approved_cwd || home, parent.sandbox);
+    const gate = usageGate(fcfg, agent);
+    A.takeDaily(agent, parent.model, fcfg);
+    const inherit = ['agent', 'approved_cwd', 'cwd', 'model', 'sandbox', 'requested_by', 'memory_project', 'network', 'branch', 'worktree', 'base_commit', 'repo', 'protected_paths', 'kind', 'image', 'check_command', 'check_retries', 'group'];
     const task = {
       id: S.newId(),
       title: `Follow-up: ${String(a.prompt).trim().split('\n')[0].slice(0, 70)}`,
@@ -990,10 +1054,7 @@ const handlers = {
     if (a.active_only) list = list.filter((t) => !S.FINAL.includes(t.status));
     return {
       max_parallel: S.maxParallel(),
-      agent_usage: (() => {
-        const u = L.read();
-        return u.known ? `${u.remaining_percent}% remaining, resets ${u.resets_at}` : 'unknown';
-      })(),
+      agent_usage: codexUsage(),
       tasks: list.slice(0, a.limit || 10).map(brief),
     };
   },
@@ -1055,7 +1116,7 @@ const handlers = {
     const root = t.snapshot_repo;
     const later = S.listTasks().filter((x) => x.snapshot_repo === root && x.created_at > t.created_at && x.status !== 'cancelled');
     if (later.length && !a.force) {
-      throw new Error(`Later Codex tasks also changed this repo (${later.map((x) => x.id).join(', ')}); rolling back would undo them too. Pass force=true to proceed.`);
+      throw new Error(`Later tasks also changed this repo (${later.map((x) => x.id).join(', ')}); rolling back would undo them too. Pass force=true to proceed.`);
     }
     const inSnap = new Set(git(root, ['ls-tree', '-r', '--name-only', t.snapshot]).split('\n').filter(Boolean));
     const nowUntracked = git(root, ['ls-files', '--others', '--exclude-standard']).split('\n').filter(Boolean);
@@ -1080,9 +1141,22 @@ const handlers = {
 
   async bridge_limits() {
     const cfg = S.loadConfig();
+    const have = A.installed();
+    const agents = { installed: have, default_agent: cfg.default_agent || null };
+    let opencode = null;
+    if (have.includes('opencode')) {
+      const oc = A.get('opencode');
+      const model = A.modelFor(oc, null, cfg);
+      const d = A.daily(cfg);
+      opencode = { can_start_tasks: d.left > 0 || A.isFree(oc, model), ...d, model };
+    }
+    if (!have.includes('codex') && opencode) return { ...agents, can_start_tasks: opencode.can_start_tasks, max_effort: cfg.max_effort || null, opencode };
     const g = L.guard(cfg);
     return {
-      can_start_tasks: g.allowed,
+      ...agents,
+      // For the default agent; each agent's own answer is beside it.
+      can_start_tasks: cfg.default_agent === 'opencode' && opencode ? opencode.can_start_tasks : g.allowed,
+      ...(opencode ? { opencode, codex_can_start_tasks: g.allowed, figures_below: 'Codex' } : {}),
       floor_percent: cfg.usage_floor_percent ?? 5,
       warn_percent: cfg.usage_warn_percent ?? 15,
       max_effort: cfg.max_effort || null,
@@ -1095,12 +1169,21 @@ const handlers = {
   async bridge_selftest() {
     const checks = [];
     const add = (name, ok, detail) => checks.push({ name, ok, detail });
-    const agent = S.resolveAgent();
-    try {
-      const v = execFileSync(agent.cmd, [...agent.pre, '--version'], { encoding: 'utf8', windowsHide: true, timeout: 30000, shell: !!agent.shell }).trim();
-      add('Codex CLI', true, `${v} (${agent.pre[0] || agent.cmd})`);
-    } catch (e) {
-      add('Codex CLI', false, `The Codex CLI is not runnable: ${e.message.split('\n')[0]}`);
+    const have = A.installed();
+    for (const agent of Object.values(A.ALL)) {
+      const name = `${agent.label} CLI`;
+      if (!have.includes(agent.name)) {
+        // Either one is enough.
+        add(name, have.length > 0, `Not installed${have.length ? ' (optional)' : ''}. To add it: ${agent.install}`);
+        continue;
+      }
+      const prog = agent.resolve();
+      try {
+        const v = execFileSync(prog.cmd, [...prog.pre, '--version'], { encoding: 'utf8', windowsHide: true, timeout: 30000, shell: !!prog.shell }).trim();
+        add(name, true, `${v} (${prog.pre[0] || prog.cmd})`);
+      } catch (e) {
+        add(name, false, `The ${agent.label} CLI is not runnable: ${e.message.split('\n')[0]}`);
+      }
     }
     let cfg;
     try {
@@ -1120,7 +1203,7 @@ const handlers = {
           ? `Missing: ${missing.join(', ')}`
           : cfg.allowed_folders.map((f) => f.path).join(', ')
         : follow
-          ? 'None listed: Codex works in the project Claude Code has open.'
+          ? 'None listed: agents work in the project Claude Code has open.'
           : 'None, and following Claude\'s project is off: no task can run until you add one.'
     );
     const cp = await claudeProject();
@@ -1134,8 +1217,25 @@ const handlers = {
           ? `${cp.roots.join(', ')} (from ${cp.source})${usable.length < cp.roots.length ? '. A drive root or your home folder is never approved this way: open a project folder in Claude Code, or list it in allowed_folders.' : ''}`
           : 'Not reported (fine when the self-test runs outside Claude Code). Tasks then need cwd inside allowed_folders.'
     );
-    const u = L.read();
-    add('usage readable', u.known, u.known ? `${u.remaining_percent}% remaining, as of ${u.as_of}` : u.note);
+    if (have.length) {
+      try {
+        add('default agent', true, A.pick(null, cfg).label);
+      } catch (e) {
+        add('default agent', false, e.message);
+      }
+    }
+    if (have.includes('codex')) {
+      const u = L.read();
+      add('usage readable', u.known, u.known ? `${u.remaining_percent}% remaining, as of ${u.as_of}` : u.note);
+    }
+    if (have.includes('opencode')) {
+      try {
+        const ok = cfg.allowed_folders.filter((f) => f.opencode === true).map((f) => f.path);
+        add('OpenCode', true, `${openCodeToday(cfg)}. Approved for: ${ok.join(', ') || 'no project yet (.\\folders.ps1 opencode "<folder>" on)'}`);
+      } catch (e) {
+        add('OpenCode', false, e.message);
+      }
+    }
     try {
       execFileSync('git', ['--version'], { windowsHide: true, stdio: 'ignore' });
       add('git', true, 'found');
@@ -1183,19 +1283,22 @@ const handlers = {
     if (a.since) list = list.filter((t) => t.created_at >= a.since);
     const sum = { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0 };
     const byEffort = {};
+    const byAgent = {};
     for (const t of list) {
       const u = t.usage || {};
       for (const k of Object.keys(sum)) sum[k] += u[k] || 0;
       byEffort[t.effort] = (byEffort[t.effort] || 0) + 1;
+      byAgent[t.agent || 'codex'] = (byAgent[t.agent || 'codex'] || 0) + 1;
     }
     const out = {
       tasks: list.length,
       by_status: list.reduce((m, t) => ((m[t.status] = (m[t.status] || 0) + 1), m), {}),
+      by_agent: byAgent,
       by_effort: byEffort,
       ...sum,
       total_tokens: sum.input_tokens + sum.output_tokens,
     };
-    if (a.per_task) out.per_task = list.map((t) => ({ id: t.id, title: t.title, status: t.status, effort: t.effort, usage: t.usage || null }));
+    if (a.per_task) out.per_task = list.map((t) => ({ id: t.id, title: t.title, status: t.status, agent: t.agent || 'codex', effort: t.effort, usage: t.usage || null }));
     return out;
   },
 
@@ -1251,7 +1354,9 @@ const handlers = {
     }
     const p = await prepare(a, a.cwd, 'workspace-write');
     const plans = subs.map((st) => ({ ...st, ...effortFields(st.effort || a.effort || tplEffort(st.template, p.cfg) || p.cfg.default_effort, p.cfg) }));
-    const total = approvalGate(p.cfg, plans.map((st) => estimate({ effort: st.effort, template: st.template })), a);
+    const total = approvalGate(p.cfg, plans.map((st) => estimate({ effort: st.effort, template: st.template, agent: p.agent.name })), a);
+    if (!canWorktree(p.cwd)) throw new Error('bridge_split needs a git repository with at least one commit.');
+    const day = A.takeDaily(p.agent, p.model, p.cfg, plans.length);
     const gid = `g${S.newId().slice(1)}`;
     const titles = plans.map((st, i) => `${i + 1}. ${st.title}`).join('\n');
     const memoryText = memoryFor(a, p);
@@ -1269,7 +1374,12 @@ const handlers = {
           `The parts are:\n${titles}\nDo only your part (${i + 1}). Avoid editing files another part obviously owns, so the branches merge cleanly.`,
         ...checkFor(a, p),
       });
-      Object.assign(task, makeWorktree(task, p.cwd));
+      try {
+        Object.assign(task, makeWorktree(task, p.cwd));
+      } catch (e) {
+        A.giveBackDaily(p.agent, p.model, day, plans.length - ids.length); // these parts never started
+        throw e;
+      }
       // Every part starts from the same commit as the first, even if HEAD moves meanwhile.
       if (!base) ({ base_commit: base, repo } = task);
       else if (task.base_commit !== base) {
@@ -1367,7 +1477,7 @@ const handlers = {
       unreviewed_tasks: pending.length ? pending : undefined,
       next:
         `Review the combined change (git -C "${wt}" diff ${base.slice(0, 10)}), run the tests, then merge ${branch} into your branch yourself. ` +
-        (conflicts.length ? 'Conflicting branches were left out: resolve them by hand, or give Codex a follow-up on top of the integration branch. ' : '') +
+        (conflicts.length ? 'Conflicting branches were left out: resolve them by hand, or give the agent a follow-up on top of the integration branch. ' : '') +
         'bridge_cleanup with this group removes the worktrees afterwards.',
     };
   },
@@ -1407,6 +1517,8 @@ const handlers = {
       cwd,
       template: 'review',
       sandbox: 'read-only',
+      agent: a.agent,
+      model: a.model,
       effort: a.effort || 'high',
       title: `Second opinion: ${a.focus ? String(a.focus).slice(0, 60) : `changes vs ${base}`}`,
       requested_by: a.requested_by,
@@ -1429,7 +1541,7 @@ const handlers = {
       ({ branch } = g.merge);
       repo = g.repo;
       defaultTitle = g.title;
-      defaultBody = `Combined work of ${g.merge.merged.length} Codex tasks, each reviewed by Claude:\n\n` + g.merge.merged.map((m) => `- ${mustTask(m.id).title} (${m.id})`).join('\n');
+      defaultBody = `Combined work of ${g.merge.merged.length} tasks, each reviewed by Claude:\n\n` + g.merge.merged.map((m) => `- ${mustTask(m.id).title} (${m.id})`).join('\n');
     } else if (a.task_id) {
       const t = mustTask(a.task_id);
       if (!t.branch) throw new Error('This task did not run on its own branch (isolation "worktree"), so there is nothing separate to open a PR from.');
@@ -1485,16 +1597,16 @@ const handlers = {
     const n = Math.min(Math.max(parseInt(a.count || 1, 10) || 1, 1), 8);
     const cfg = S.loadConfig();
     const effort = effortFields(a.effort || tplEffort(a.template, cfg) || cfg.default_effort || 'medium', cfg).effort;
-    const one = estimate({ effort, template: a.template, kind: a.kind });
+    const agent = a.kind === 'image' ? A.get('codex') : A.pick(a.agent, cfg);
+    const one = estimate({ effort, template: a.template, kind: a.kind, agent: agent.name });
     const { total, reasons, gate } = gateCheck(cfg, Array(n).fill(one));
-    const u = L.read();
     return {
       per_task: one,
       total,
       needs_user_approval: reasons.length > 0,
       reasons,
       gate: { efforts: gate.efforts, max_minutes: gate.max_minutes, max_usage_percent: gate.max_usage_percent, enabled: gate.enabled !== false },
-      agent_usage_now: u.known ? `${u.remaining_percent}% remaining, resets ${u.resets_at}` : 'unknown',
+      agent_usage_now: agent.allowance ? codexUsage() : openCodeToday(cfg),
     };
   },
 
@@ -1562,7 +1674,7 @@ async function handle(msg) {
           capabilities: { tools: {} },
           serverInfo: { name: 'grayt-bridge', version: VERSION },
           instructions:
-            'Grayt Bridge hands coding tasks to the OpenAI Codex CLI on this PC. Assign with bridge_assign, track with bridge_status/bridge_wait, review with bridge_result. Always review and test Codex output yourself.',
+            'Grayt Bridge hands coding tasks to the OpenAI Codex CLI or OpenCode on this PC. Assign with bridge_assign, track with bridge_status/bridge_wait, review with bridge_result. Always review and test the output yourself.',
         };
         break;
       case 'ping':

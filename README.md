@@ -2,22 +2,26 @@
 
 <img src=".claude-plugin/icon.png" alt="Grayt Bridge icon" width="96">
 
-A Claude Code plugin that lets Claude hand coding and image tasks to the OpenAI Codex CLI running
-on your own PC, then track, test, review, merge and undo them. Any Claude
+A Claude Code plugin that lets Claude hand coding tasks to another AI program running on your own
+PC, the OpenAI Codex CLI or OpenCode (which can use many providers' models, including free local
+Ollama ones), then track, test, review, merge and undo them. Any Claude
 session with the plugin (project coordinators, threads, the desktop app, the CLI) can use it,
 and a bundled skill teaches Claude when to delegate and how to check the result.
 
-Claude stays responsible for the work: every Codex task ends in a Claude review.
+Claude stays responsible for the work: every task ends in a Claude review.
 
 Grayt Bridge is an independent community plugin. It is not made, endorsed or supported by
-OpenAI or Anthropic. Throughout this document, "Codex" means the OpenAI
-Codex CLI, which you install and sign in to yourself. Codex is OpenAI's product name.
+OpenAI, Anthropic, OpenCode or Ollama. You install and sign in to those programs yourself, and
+their names belong to their owners. "Codex" means the OpenAI Codex CLI. Where this document says
+Codex does something, OpenCode does it the same way unless [Codex or OpenCode](#codex-or-opencode)
+says otherwise.
 
 ## Contents
 
 - [Features](#features)
 - [Requirements](#requirements)
 - [Install, update, uninstall](#install-update-uninstall)
+- [Codex or OpenCode](#codex-or-opencode)
 - [Approving folders](#approving-folders)
 - [Using it](#using-it)
 - [How a task runs](#how-a-task-runs)
@@ -38,6 +42,7 @@ Codex CLI, which you install and sign in to yourself. Codex is OpenAI's product 
 ## Features
 
 **Core**
+- **Your choice of AI**: install Codex, OpenCode or both, and set your default.
 - Background task queue: parallel runs (`max_parallel`), cancel, tasks survive the Claude
   session that started them.
 - Effort per task (`low` / `medium` / `high` / `xhigh`) and task templates (bugfix, feature,
@@ -68,13 +73,15 @@ Codex CLI, which you install and sign in to yourself. Codex is OpenAI's product 
 ## Requirements
 
 - Windows, macOS or Linux with **Node 18+** and **git**.
-- The **Codex CLI**, signed in (`codex` works in a terminal).
+- At least one of:
+  - the **Codex CLI**, signed in (`codex` works in a terminal). Needed for images.
+  - **OpenCode** (`npm install -g opencode-ai`), with a provider signed in or Ollama running.
 - **Claude Code** (desktop app or CLI). The plugin drives programs on your own computer, so it
   does not work in Claude on the web, claude.ai chat or Cowork.
 - Optional: Python with Pillow, only for resizing images.
 - Optional: GitHub CLI (`gh`, signed in), only for opening pull requests.
 
-Nothing needs configuring inside Codex: model, effort, sandbox and approvals are passed on the
+Nothing needs configuring inside either program: model, effort, sandbox and approvals are passed on the
 command line for each task.
 
 ## Install, update, uninstall
@@ -107,6 +114,69 @@ then `.\install.ps1 -Update` after pulling changes.
 **Uninstall:** `claude plugin uninstall grayt-bridge`, then remove the marketplace you added
 (`claude plugin marketplace remove grayt-bridge-local`).
 Delete `~/.grayt-bridge` to remove all task history, memory and config.
+
+## Codex or OpenCode
+
+If only one is installed, Grayt Bridge uses it. If both are, set your default in
+`~/.grayt-bridge/config.json`; you can still name the other one for any task.
+
+```json
+"default_agent": "opencode",
+"opencode": { "model": "ollama/qwen3-coder", "daily_task_limit": 20 }
+```
+
+`opencode.model` is written `provider/model` (`opencode models` lists yours). Leave it out to use
+OpenCode's own default.
+
+| | Codex | OpenCode |
+|---|---|---|
+| Models | OpenAI's | Many providers, and local Ollama models |
+| Sandbox | Yes | **No** |
+| Where it edits | In the project, or on a branch if asked | Always on a separate branch |
+| Folder approval | Automatic for the project Claude has open | You approve each project once |
+| Usage limit | Stops at 5% of your allowance left | Daily task limit (default 20) |
+| Images | Yes | No |
+
+**About the missing sandbox.** Grayt Bridge gives OpenCode rules that stop its file tools leaving
+the project or changing protected files, and turns its web tools off unless the folder allows
+network. But a command it runs has the same reach as you do: it could read or change files
+elsewhere or use the network, and Grayt Bridge can't undo that. So it runs only in projects you
+approve yourself, in an interactive terminal:
+
+```powershell
+.\folders.ps1 opencode "F:\Projects\MyGame" on
+```
+
+For `read-only` tasks (reviews, dry runs) it gets no command or editing tools at all.
+
+The project's own OpenCode settings (`opencode.json`, `.opencode`) are ignored in all tasks, because
+they could loosen the rules. Its plugins are the exception: OpenCode runs those regardless. So a
+read-only task is refused in a project that has plugins, or settings files the bridge can't read. An
+editing task there runs the plugins, with the same reach as any other command. The bridge checks
+for plugins just before each start, so one that another program adds in that same instant could still
+run. Your personal OpenCode settings always apply.
+
+**Ollama on another PC.** OpenCode doesn't find it by itself. Add it to your own OpenCode settings
+(`~/.config/opencode/opencode.json`), with that PC's address and each model you want to use. Then name
+the model as `ollama/<model>`, here `ollama/gemma4:e4b`:
+
+```json
+{ "provider": { "ollama": {
+  "npm": "@ai-sdk/openai-compatible",
+  "options": { "baseURL": "http://192.168.1.50:11434/v1" },
+  "models": { "gemma4:e4b": {} }
+} } }
+```
+
+Small models often make mistakes, or answer without reading the files. Give them small, clear edits
+with a check command, and use a stronger model for reviews.
+
+**Daily limit.** OpenCode can't report what is left on an account, so tasks are counted instead.
+Follow-ups count; automatic fix-up turns don't. Models on your own PC (`ollama/...`) are free and
+not counted; Ollama's cloud models are. The count starts again at midnight. A daily task limit is
+not a spending limit: set one of those with your provider.
+
+**Effort** is passed as OpenCode's model variant. Models without that variant ignore it.
 
 ## Approving folders
 
@@ -278,9 +348,12 @@ Everything below happens on your own computer. Grayt Bridge has no server, no te
 analytics and no network listener of its own.
 
 **What it runs**
-- The **Codex CLI** (`codex exec`), with the task prompt you or Claude wrote, in an approved
-  folder. Codex sends that prompt, and the files it reads, to OpenAI under your own OpenAI
-  account and OpenAI's terms. This is the only way task content leaves your computer.
+- The **Codex CLI** (`codex exec`) or **OpenCode** (`opencode run`), whichever the task uses, with
+  the task prompt you or Claude wrote, in an approved folder. Codex sends that prompt, and the
+  files it reads, to OpenAI under your own account and OpenAI's terms. OpenCode sends them to the
+  provider of the model you chose, or nowhere when that is a local Ollama model. This is the only
+  way task content leaves your computer, apart from commands the agent itself runs. OpenCode's
+  session sharing is turned off for these tasks.
 - **git**, to make worktrees, snapshots, commits and rollbacks in your repositories.
 - **git push** and the **GitHub CLI** (`gh`), only for `bridge_pr`, only after a task was
   approved and you said yes. They push the task branch and open a pull request with your own
@@ -298,13 +371,15 @@ analytics and no network listener of its own.
 **What it stores** (in `~/.grayt-bridge/`, plain files you can read or delete)
 - For each task: the prompt, Codex's event log and final message, check logs and the review
   verdict. Kept until you run `bridge_cleanup` or delete the folder.
-- Shared Claude/Codex memory notes you or Claude wrote, kept until deleted.
+- A count of today's OpenCode tasks.
+- Shared memory notes you or Claude wrote, kept until deleted.
 - A generated `dashboard.html`.
 
 **What it sends**
-- Nothing by itself. Task content reaches OpenAI only through the Codex CLI, and GitHub only
+- Nothing by itself. Task content reaches OpenAI or your chosen provider only through the Codex
+  CLI or OpenCode, and GitHub only
   through `git push` and `gh` when you approve a pull request. It never reads or forwards API keys or tokens;
-  Codex and `gh` use their own sign-ins.
+  Codex, OpenCode and `gh` use their own sign-ins.
 
 **Who can use it**
 - Only Claude sessions on your computer with the plugin enabled: the server talks over stdio to
@@ -331,14 +406,17 @@ optional. A full example is in
 | Key | Default | Meaning |
 |---|---|---|
 | `follow_claude_project` | true | Let Codex work in the project Claude Code has open (workspace-write, no network) and default `cwd` to it |
-| `allowed_folders` | none | Extra folders Codex may work in. Each: `path`, `network` (false), `allow_full_access` (false), `check_command`, `asset_preset`, `protected_paths` |
+| `default_agent` | the one installed | `codex` or `opencode`. With both installed and none set, Claude asks |
+| `opencode.model` | OpenCode's own | Model for OpenCode tasks, as `provider/model` |
+| `opencode.daily_task_limit` | 20 | OpenCode tasks per day; 0 allows only local Ollama models |
+| `allowed_folders` | none | Extra folders Codex may work in. Each: `path`, `network` (false), `allow_full_access` (false), `opencode` (false), `check_command`, `asset_preset`, `protected_paths` |
 | `max_parallel` | 2 | Codex tasks running at once |
 | `default_sandbox` | workspace-write | Sandbox when Claude doesn't pick one: `workspace-write` or `read-only` (full access is never a default) |
 | `default_isolation` | none | `worktree` runs every task on its own branch unless Claude asks otherwise; falls back to `none` outside a git repo |
 | `keep_task_days` | 0 (keep all) | Delete finished task records older than this (checked at startup and every 6 hours). Clean worktrees go with them; branches and worktrees with uncommitted changes are kept |
 | `task_timeout_minutes` | 60 | Stop a task after this long |
 | `stall_minutes` | 20 | Stop a task when Codex prints nothing for this long (0 turns it off) |
-| `default_model` | Codex's own | Model override for every task |
+| `default_model` | Codex's own | Model for every Codex task |
 | `default_effort` | medium | Effort when Claude doesn't pick one |
 | `max_effort` | none | Highest effort any task may use; higher requests (including templates like `review`) are lowered to it, and the task says so |
 | `templates` | | Per-template effort overrides, e.g. `{"review": {"effort": "high"}}` |
@@ -383,7 +461,8 @@ optional. A full example is in
 server/server.js      MCP server (stdio, no dependencies)
 server/runner.js      detached per-task runner: queue slot, codex exec, check, commit, notify
 server/store.js       task files, config, lock
-server/limits.js      usage guard
+server/agents/        one adapter per AI program (codex.js, opencode.js), default and daily limit
+server/limits.js      Codex usage guard
 server/memory.js      shared memory
 server/dashboard.js   HTML dashboard
 server/templates.js   task templates
@@ -405,7 +484,8 @@ npm test
 
 runs the offline checks, including every development helper against a fake agent
 (`test/fake-agent.js`), so it spends no Codex usage. `npm run test:live` runs real Codex tasks
-(a few small ones and one image; it uses a little of your allowance).
+(a few small ones and one image; it uses a little of your allowance). `npm run test:opencode`
+runs the real OpenCode against a made-up local model, so it is free.
 
 ## Troubleshooting
 
@@ -415,6 +495,8 @@ runs the offline checks, including every development helper against a fake agent
   `~/.grayt-bridge/tasks/<id>/runner.log`.
 - "Folder not approved": the folder is outside the project Claude Code has open. Open that
   project in Claude Code, or run `.\folders.ps1 add "<folder>"` yourself.
+- "OpenCode has no sandbox, so the user must approve it": run the `folders.ps1 opencode` command it
+  shows, yourself.
 - "Codex usage is at N% remaining": wait for the reset time it gives, or let Claude do the work.
 - Design notes and findings about the Codex CLI: [docs/DESIGN.md](docs/DESIGN.md).
 

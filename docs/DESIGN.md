@@ -44,6 +44,26 @@ Claude session ──stdio MCP──> server/server.js ──spawn detached─�
   once, the rest wait as `queued`. A runner that dies is reported as failed, not stuck.
 - **Timeouts.** `task_timeout_minutes` (default 60) kills a runaway Codex process tree.
 
+## Agents (v0.7)
+
+`server/agents/` holds one adapter per AI program: how to find it, its command line, how to read
+its events, and what it can do (`sandboxed`, `images`, `allowance`). The runner and server ask the
+adapter instead of assuming Codex. A task keeps its `agent`; tasks from before 0.7 count as Codex.
+
+OpenCode (checked against 1.19.6):
+- `opencode run --format json` prints `text`, `tool_use`, `step_finish` and `error` events, each with
+  `sessionID`. There is no report file, so the runner saves the last message that has text.
+- It takes its working folder from the **`PWD` variable** before the process's real folder. Without
+  setting `PWD` it edits whatever folder Claude Code was started in.
+- `--auto` is never used. The rules go on a dedicated agent passed in `OPENCODE_CONFIG_CONTENT`,
+  and `OPENCODE_DISABLE_PROJECT_CONFIG` keeps the project's config out: it could loosen even that
+  agent, or start MCP servers. `--pure` skips plugins in that config, but
+  1.19.6 has a second loader that still runs the project's plugins, so read-only tasks are refused
+  where there are any (`projectPlugins`).
+- It can commit its own work, so the runner compares the worktree's HEAD with the base commit.
+- The rules bind its file tools only. A shell command can still write anywhere, which is why edits
+  need a worktree and the user's per-folder approval.
+
 ## Task lifecycle
 
 `queued → running → succeeded | failed | cancelled`, then review: `pending → approved |

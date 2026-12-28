@@ -1,4 +1,4 @@
-// Detached per-task runner: waits for a free slot, runs `codex exec`, records the outcome.
+// Detached per-task runner: waits for a free slot, runs the task's AI program, records the outcome.
 // Usage: node runner.js <taskId>
 'use strict';
 
@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 const S = require('./store');
+const A = require('./agents');
 
 const id = process.argv[2];
 const dir = S.taskDir(id);
@@ -17,18 +18,31 @@ function log(msg) {
 
 function claimSlot() {
   // Returns true when this task moved from queued to running.
-  return S.withLock(() => {
+  let refund = null;
+  const claimed = S.withLock(() => {
     const t = S.readTask(id);
     if (!t || t.status !== 'queued') return 'gone';
     if (S.runningCount() >= S.maxParallel()) return false;
-    const g = require('./limits').guard(S.loadConfig());
+    const g = A.get(t.agent).allowance ? require('./limits').guard(S.loadConfig()) : { allowed: true };
+    const agent = A.get(t.agent);
+    if (!agent.sandboxed) {
+      // The user may have withdrawn approval while this task waited.
+      const rule = S.folderRule(t.approved_cwd || t.cwd, []);
+      if (!rule || rule[agent.name] !== true) Object.assign(g, { allowed: false, message: `${agent.label} is no longer approved for ${t.approved_cwd || t.cwd}.` });
+      const problem = t.sandbox === 'read-only' && agent.readOnlyProblem(t.cwd);
+      if (g.allowed && problem) Object.assign(g, { allowed: false, message: problem });
+    }
     if (!g.allowed) {
       S.updateTask(id, { status: 'failed', error: g.message, finished_at: S.now() });
+      refund = t;
       return 'gone';
     }
     S.updateTask(id, { status: 'running', started_at: S.now() });
     return true;
   });
+  // Nothing ran, so the task gives its place in the daily limit back (it takes the lock itself).
+  if (refund) A.giveBackDaily(A.get(refund.agent), refund.model, A.dayOf(new Date(refund.created_at)));
+  return claimed;
 }
 
 function git(cwd, args, extraEnv) {
@@ -72,10 +86,15 @@ function snapshot(t) {
   }
 }
 
-function commitWorktree(t) {
+// startHead is where the branch stood before this run.
+function commitWorktree(t, startHead) {
   try {
     git(t.worktree, ['add', '-A']);
-    if (!git(t.worktree, ['status', '--porcelain'])) return { commit: null };
+    if (!git(t.worktree, ['status', '--porcelain'])) {
+      // Nothing left to commit, but an agent without a sandbox may have committed its work itself.
+      const head = git(t.worktree, ['rev-parse', 'HEAD']);
+      return { commit: head === startHead ? null : head };
+    }
     git(t.worktree, ['-c', 'user.name=Grayt Bridge', '-c', 'user.email=grayt-bridge@localhost',
       'commit', '-q', '-m', `bridge: ${t.title}\n\nGrayt Bridge task ${t.id}`]);
     return { commit: git(t.worktree, ['rev-parse', 'HEAD']) };
@@ -140,33 +159,13 @@ function postProcess(file, size, fit) {
   }
 }
 
-function buildArgs(t) {
-  const args = ['exec'];
-  if (t.resume_session) args.push('resume', t.resume_session);
-  // -i takes several values, so it must be followed by another flag, not the "-" prompt marker.
-  for (const img of t.attach_images || []) args.push('-i', img);
-  args.push('--json', '--skip-git-repo-check', '-o', path.join(dir, 'result.md'));
-  if (!t.resume_session) {
-    args.push('-C', t.cwd, '-s', t.sandbox);
-  } else {
-    // `exec resume` has no -C/-s flags: the runner sets cwd, and the sandbox goes via config
-    // so it can't silently fall back to the user's config.toml default.
-    args.push('-c', `sandbox_mode="${t.sandbox}"`);
-  }
-  if (t.model) args.push('-m', t.model);
-  args.push('-c', `model_reasoning_effort=${t.effort}`);
-  args.push('-c', 'approval_policy="never"');
-  if (t.sandbox === 'workspace-write') {
-    args.push('-c', `sandbox_workspace_write.network_access=${t.network ? 'true' : 'false'}`);
-  }
-  args.push('-'); // prompt from stdin
-  return args;
-}
-
-// Runs one `codex exec` (or `exec resume`) turn. Resolves with { code, timedOut, stalled }.
+// Runs one turn of the task's agent (new, or resuming its session). Resolves with { code, timedOut, stalled }.
 function runAgent(t, promptText, label) {
-  const agent = S.resolveAgent();
-  const args = [...agent.pre, ...buildArgs(t)];
+  const adapter = A.get(t.agent);
+  const agent = adapter.resolve();
+  if (!agent) throw new Error(`${adapter.label} is not installed.`);
+  const resultFile = path.join(dir, 'result.md');
+  const args = [...agent.pre, ...adapter.buildArgs(t, { resultFile, shell: !!agent.shell })];
   log(`spawn${label ? ` (${label})` : ''} ${agent.cmd} ${args.join(' ')}`);
   const out = fs.openSync(path.join(dir, 'events.jsonl'), 'a');
   const err = fs.openSync(path.join(dir, 'stderr.log'), 'a');
@@ -175,6 +174,7 @@ function runAgent(t, promptText, label) {
     stdio: ['pipe', 'pipe', err],
     windowsHide: true,
     shell: !!agent.shell,
+    env: { ...process.env, ...adapter.env(t) },
   });
   S.updateTask(id, { agent_pid: child.pid });
   child.stdin.on('error', () => {});
@@ -182,6 +182,8 @@ function runAgent(t, promptText, label) {
 
   let lastOutput = Date.now();
   let buf = '';
+  let session = null;
+  let last = { message: null, text: '' }; // the agent's latest message, for agents that don't write the report
   child.stdout.on('data', (chunk) => {
     lastOutput = Date.now();
     fs.writeSync(out, chunk);
@@ -192,18 +194,23 @@ function runAgent(t, promptText, label) {
       buf = buf.slice(nl + 1);
       try {
         const ev = JSON.parse(line);
-        if (ev.type === 'thread.started' && ev.thread_id) S.updateTask(id, { session_id: ev.thread_id });
-        if (ev.type === 'turn.completed' && ev.usage) {
+        const got = adapter.readEvent(ev);
+        if (got.session && got.session !== session) {
+          session = got.session;
+          S.updateTask(id, { session_id: session });
+        }
+        if (got.usage) {
           // Add up usage across the first run and any automatic retry.
           const prev = S.readTask(id).usage_runs || [];
-          const runs = [...prev, ev.usage];
+          const runs = [...prev, got.usage];
           const total = {};
           for (const u of runs) for (const [k, v] of Object.entries(u)) if (typeof v === 'number') total[k] = (total[k] || 0) + v;
           S.updateTask(id, { usage: total, usage_runs: runs });
         }
-        if (ev.type === 'turn.failed' || ev.type === 'error') {
-          S.updateTask(id, { error: (ev.error && ev.error.message) || ev.message || 'Codex reported an error' });
+        if (got.text) {
+          last = got.text.message === last.message ? { ...last, text: `${last.text}\n${got.text.text}` } : { ...got.text };
         }
+        if (got.error) S.updateTask(id, { error: got.error });
       } catch {}
     }
   });
@@ -221,14 +228,14 @@ function runAgent(t, promptText, label) {
   };
   const timer = setTimeout(() => {
     timedOut = true;
-    log(`timeout after ${limitMin} min; killing Codex`);
+    log(`timeout after ${limitMin} min; killing ${adapter.label}`);
     kill();
   }, limitMin * 60000);
-  // A Codex process that prints nothing for stall_minutes is treated as hung.
+  // A process that prints nothing for stall_minutes is treated as hung.
   const watch = setInterval(() => {
     if (stallMin > 0 && Date.now() - lastOutput > stallMin * 60000) {
       stalled = true;
-      log(`no output for ${stallMin} min; killing Codex`);
+      log(`no output for ${stallMin} min; killing ${adapter.label}`);
       clearInterval(watch);
       kill();
     }
@@ -238,14 +245,15 @@ function runAgent(t, promptText, label) {
   return new Promise((res) => {
     child.on('error', (e) => {
       log(`spawn error: ${e.message}`);
-      S.updateTask(id, { error: `Could not start Codex: ${e.message}` });
+      S.updateTask(id, { error: `Could not start ${adapter.label}: ${e.message}` });
     });
     child.on('close', (c) => {
       clearTimeout(timer);
       clearInterval(watch);
       try { fs.closeSync(out); fs.closeSync(err); } catch {}
       if (timedOut) S.updateTask(id, { error: `Timed out after ${limitMin} minutes (task_timeout_minutes).` });
-      else if (stalled) S.updateTask(id, { error: `Codex printed nothing for ${stallMin} minutes and was stopped (stall_minutes).` });
+      else if (stalled) S.updateTask(id, { error: `${adapter.label} printed nothing for ${stallMin} minutes and was stopped (stall_minutes).` });
+      if (!adapter.writesResult && c === 0 && last.text) fs.writeFileSync(resultFile, last.text);
       res({ code: c === null ? -1 : c, timedOut, stalled });
     });
   });
@@ -282,7 +290,8 @@ function runCheck(t) {
   return { command: cmd, passed, exit_code: exitCode, seconds: Math.round((Date.now() - started) / 1000), output_tail: tailText };
 }
 
-function usagePercent() {
+function usagePercent(t) {
+  if (!A.get(t.agent).allowance) return null;
   try {
     const u = require('./limits').read();
     return u.known ? u.remaining_percent : null;
@@ -310,7 +319,11 @@ async function main() {
 
   let t = S.readTask(id);
   if (!t.worktree && t.sandbox !== 'read-only') S.updateTask(id, snapshot(t));
-  S.updateTask(id, { usage_percent_before: usagePercent() });
+  let startHead = t.base_commit;
+  try {
+    if (t.worktree) startHead = git(t.worktree, ['rev-parse', 'HEAD']);
+  } catch {}
+  S.updateTask(id, { usage_percent_before: usagePercent(t) });
 
   let run = await runAgent(t, fs.readFileSync(path.join(dir, 'prompt.md')));
   const resultFile = path.join(dir, 'result.md');
@@ -319,12 +332,19 @@ async function main() {
   let status = cancelled ? 'cancelled' : run.code === 0 && hasResult ? 'succeeded' : 'failed';
   const patch = {};
 
-  // Auto test/lint: run the check; on failure send Codex one automatic fix-up turn, then re-check.
+  // Auto test/lint: run the check; on failure send the agent one automatic fix-up turn, then re-check.
   t = S.readTask(id);
   if (status === 'succeeded' && t.check_command && !t.dry_run && t.kind !== 'image') {
     const attempts = [runCheck(t)];
     const retries = Math.max(0, Math.min(3, Number(t.check_retries ?? 1)));
     for (let i = 0; i < retries && !attempts[attempts.length - 1].passed && t.session_id; i++) {
+      // The check command may have added a plugin since the first start.
+      const agent = A.get(t.agent);
+      const problem = !agent.sandboxed && t.sandbox === 'read-only' && agent.readOnlyProblem(t.cwd);
+      if (problem) {
+        attempts[attempts.length - 1].output_tail += `\n[No automatic fix-up turn: ${problem}]`;
+        break;
+      }
       fs.copyFileSync(resultFile, path.join(dir, `result.attempt${i + 1}.md`));
       fs.rmSync(resultFile, { force: true });
       const last = attempts[attempts.length - 1];
@@ -347,12 +367,12 @@ async function main() {
   }
 
   const code = run.code;
-  Object.assign(patch, { status, exit_code: code, finished_at: S.now(), usage_percent_after: usagePercent() });
+  Object.assign(patch, { status, exit_code: code, finished_at: S.now(), usage_percent_after: usagePercent(t) });
 
   if (status === 'succeeded') {
     const fresh = S.readTask(id);
-    // Worktree tasks: Codex's sandbox keeps .git read-only, so the bridge commits for it.
-    if (fresh.worktree) Object.assign(patch, commitWorktree(fresh));
+    // Worktree tasks: the agent is told not to commit (and Codex's sandbox keeps .git read-only), so the bridge commits.
+    if (fresh.worktree) Object.assign(patch, commitWorktree(fresh, startHead));
     // Image tasks: collect what Codex generated into the assets folder.
     if (fresh.kind === 'image') {
       const img = collectImages(fresh);
@@ -363,7 +383,7 @@ async function main() {
       }
     }
   }
-  if (status === 'failed' && !S.readTask(id).error) patch.error = `Codex exited with code ${code}; see stderr.log`;
+  if (status === 'failed' && !S.readTask(id).error) patch.error = `${A.get(t.agent).label} exited with code ${code}${code === 0 ? ' but gave no final report' : ''}; see stderr.log`;
   const done = S.updateTask(id, patch);
   log(`finished status=${status} code=${code}`);
   const report = fs.existsSync(resultFile) ? fs.readFileSync(resultFile, 'utf8') : '';

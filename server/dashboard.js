@@ -26,7 +26,7 @@ function taskRow(t, now) {
   const seconds = Math.round((end - Date.parse(field(t.started_at))) / 1000);
   const check = t.check && typeof t.check.passed === 'boolean'
     ? (t.check.passed ? 'Passed' : 'Failed') + ' ' + field(t.check.command) : '';
-  const values = [t.id, t.title, t.status, t.review, t.effort, t.cwd, t.branch, t.created_at,
+  const values = [t.id, t.title, t.status, t.review, t.agent || 'codex', t.effort, t.cwd, t.branch, t.created_at,
     Number.isFinite(seconds) ? seconds : '', tokens(t), String(field(t.error)).slice(0, 200),
     check, t.parent_task, t.group];
   return '<tr>' + values.map(v => '<td>' + (escape(field(v)) || '—') + '</td>').join('') + '</tr>';
@@ -109,7 +109,7 @@ function render() {
   });
   const memory = path.join(S.HOME, 'memory');
   const projects = path.join(memory, 'projects');
-  const columns = ['ID', 'Title', 'Status', 'Review', 'Effort', 'Working Directory', 'Branch',
+  const columns = ['ID', 'Title', 'Status', 'Review', 'Agent', 'Effort', 'Working Directory', 'Branch',
     'Created At', 'Duration (s)', 'Tokens', 'Error', 'Check', 'Parent Task', 'Group'];
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -121,12 +121,12 @@ section{background:white;border:1px solid #cdd7df;border-radius:.6rem;padding:1r
 h2{font-size:1.25rem}h3{font-size:1rem;margin-top:.8rem}p,ul{margin:.4rem 0}
 ul,.gallery{display:flex;flex-wrap:wrap;gap:.5rem 1rem}ul{list-style:none;padding:0}
 .scroll{overflow-x:auto}table{border-collapse:collapse;font-size:.875rem}td,th{text-align:left;padding:.5rem;vertical-align:top;border-bottom:1px solid #dae1e6}
-th{white-space:nowrap}td,figcaption,summary{overflow-wrap:anywhere}td{min-width:6rem}td:nth-child(2),td:nth-child(6){min-width:12rem}
+th{white-space:nowrap}td,figcaption,summary{overflow-wrap:anywhere}td{min-width:6rem}td:nth-child(2),td:nth-child(7){min-width:12rem}
 progress{width:min(16rem,60%)}.ok{accent-color:#19734d}.warn{accent-color:#a36500}.low{accent-color:#b22e34}
 figure{margin:.5rem 0;width:10rem}img{width:100%;height:8rem;object-fit:contain;background:#edf1f5}
 summary{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </style></head><body><main><header><h1>Grayt Bridge Dashboard</h1><p>Generated ${new Date(now).toISOString()}</p></header>
-<section><h2>Usage Allowance</h2>${usageGauge()}</section>
+<section><h2>Codex Usage Allowance</h2>${usageGauge()}</section>
 <section><h2>Task Summary</h2><p>Total Tokens <b>${tasks.reduce((sum, t) => sum + tokens(t), 0)}</b></p>
 <h3>Status</h3><ul>${counts(tasks, 'status', ['queued', 'running', ...S.FINAL])}</ul>
 <h3>Review</h3><ul>${counts(tasks, 'review', ['pending', 'approved', 'changes_requested', 'rejected'])}</ul></section>

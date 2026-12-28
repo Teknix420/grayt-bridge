@@ -1,6 +1,6 @@
 {
   "allowed_folders": [
-    { "path": "D:\\Code\\MyGame", "network": true, "check_command": "npm test", "asset_preset": "unreal", "protected_paths": ["Config/**", "*.uproject"] }
+    { "path": "D:\\Code\\MyGame", "network": true, "opencode": false, "check_command": "npm test", "asset_preset": "unreal", "protected_paths": ["Config/**", "*.uproject"] }
   ],
   "follow_claude_project": true,
   "max_parallel": 2,
@@ -11,6 +11,9 @@
   "check_retries": 1,
   "check_timeout_minutes": 10,
   "approval_gate": { "efforts": ["xhigh"], "max_minutes": 45, "max_usage_percent": 10 },
+
+  "default_agent": "codex",
+  "opencode": { "model": "ollama/qwen3-coder", "daily_task_limit": 20 },
 
   "default_model": null,
   "default_effort": "medium",
