@@ -55,7 +55,7 @@ const up = (env) => {
   ok((await onlyCodex.run('bridge_assign', { cwd: repo, prompt: 'WRITE:c.txt=1' })).t.agent === 'codex', 'only Codex installed: used without a setting');
   ok(/OpenCode is not installed/.test(await onlyCodex.callErr('bridge_assign', { cwd: repo, prompt: 'x', agent: 'opencode' })), 'asking for one that is not installed is refused');
   fs.rmSync(path.join(repo, 'c.txt'));
-  config({ default_agent: 'opencode', opencode: { model: 'acme/default-model' } });
+  config({ default_agent: 'opencode', opencode: { model: 'acme/default-model' }, protected_paths: ['**/*.pem'] });
   let { t, r } = await both.run('bridge_assign', { cwd: repo, prompt: 'WRITE:a.txt=one', effort: 'high' });
   ok(t.agent === 'opencode' && t.model === 'acme/default-model' && t.status === 'succeeded', 'default_agent and opencode.model are used');
   ok((await both.run('bridge_assign', { cwd: other, prompt: 'x', agent: 'codex' })).t.agent === 'codex', 'naming another agent wins over the default');
@@ -64,7 +64,8 @@ const up = (env) => {
   ok(t.branch && !fs.existsSync(path.join(repo, 'a.txt')) && fs.existsSync(path.join(t.worktree, 'a.txt')), 'edits happen on a separate branch without asking for it');
   ok(/^Did the task/.test(r.final_report) && !/Working on it/.test(r.final_report) && /MEMORY:/.test(r.final_report), 'report is the whole last message');
   ok(/--variant high/.test(r.final_report) && !/dangerous|--auto/.test(r.final_report), 'effort passed, nothing auto-approved');
-  ok(/"external_directory":"deny"/.test(r.final_report) && /"webfetch":"deny"/.test(r.final_report) && /"\*\*\/\*\.pem"/.test(r.final_report) === false, 'outside folders and web denied');
+  ok(/"external_directory":"deny"/.test(r.final_report) && /"webfetch":"deny"/.test(r.final_report), 'outside folders and web denied');
+  ok(/"edit":\{"\*":"allow","\*\*\/\*\.pem":"deny","\*\.pem":"deny"\}/.test(r.final_report), 'protected paths reach its edit rules');
   ok(r.usage.input_tokens === 250 && r.usage.output_tokens === 25 && r.usage.cached_input_tokens === 50, 'tokens added up');
   ok(r.commands[0] === 'ok ls' && r.files[0].endsWith('a.txt'), 'commands and files listed');
   ok((await only.call('memory_read', { scope: 'project', project: repo })).notes.some((n) => /fake opencode was here/.test(JSON.stringify(n))), 'MEMORY lines saved');
@@ -89,7 +90,25 @@ const up = (env) => {
   config({ default_agent: 'opencode' }, false);
   ok(/no sandbox/.test(await both.callErr('bridge_followup', { task_id: t.id, prompt: 'x' })), 'withdrawing approval stops follow-ups too');
 
+  // A task saved before 0.7 has no agent field: it stays with Codex.
+  config({ default_agent: 'opencode' });
+  const old = (await both.run('bridge_assign', { cwd: other, prompt: 'x', agent: 'codex' })).t;
+  const oldFile = path.join(state, 'tasks', old.id, 'task.json');
+  const rec = JSON.parse(fs.readFileSync(oldFile, 'utf8'));
+  delete rec.agent;
+  fs.writeFileSync(oldFile, JSON.stringify(rec));
+  ok((await both.run('bridge_followup', { task_id: old.id, prompt: 'x' })).t.agent === 'codex', 'follow-up to a pre-0.7 task uses Codex');
+
   // Daily limit.
+  let before = (await only.call('bridge_limits')).opencode.used;
+  const gone = await both.run('bridge_assign', { cwd: repo, prompt: 'WRITE:z.txt=1' });
+  await both.call('bridge_cleanup', { task_id: gone.t.id });
+  ok(/is gone/.test(await both.callErr('bridge_followup', { task_id: gone.t.id, prompt: 'x' })), 'follow-up after cleanup is refused');
+  ok((await only.call('bridge_limits')).opencode.used === before + 1, 'and does not use up the daily limit');
+  config({ default_agent: 'opencode', opencode: { daily_task_limit: 0 } });
+  const lim = await both.call('bridge_limits');
+  ok(lim.can_start_tasks === false && lim.codex_can_start_tasks === true, 'limits: can_start_tasks answers for the default agent');
+  config({ default_agent: 'opencode' });
   const used = (await only.call('bridge_limits')).opencode.used;
   config({ opencode: { daily_task_limit: used + 1 } });
   const parts = [1, 2].map((n) => ({ title: `p${n}`, prompt: `WRITE:p${n}.txt=1` }));
@@ -98,6 +117,8 @@ const up = (env) => {
   ok(/daily limit/.test(await only.callErr('bridge_assign', { cwd: repo, prompt: 'x' })) && (await only.call('bridge_limits')).can_start_tasks === false, 'the next one is refused');
   ok(/daily limit/.test(await only.callErr('bridge_assign', { cwd: repo, prompt: 'x', model: 'ollama/big:cloud' })), 'Ollama cloud models count');
   ok((await only.run('bridge_assign', { cwd: repo, prompt: 'x', model: 'ollama/qwen3-coder' })).t.status === 'succeeded', 'local Ollama models do not');
+  config({ opencode: { model: 'ollama/qwen3-coder', daily_task_limit: 0 } });
+  ok((await only.call('bridge_limits')).can_start_tasks === true, 'limits: a local default model can start even with a limit of 0');
   const s = await only.call('bridge_split', { cwd: repo, subtasks: parts, model: 'ollama/qwen3-coder' });
   for (const x of s.tasks) ok((await only.call('bridge_wait', { task_id: x.id })).task.agent === 'opencode', `split ${x.title} ran on OpenCode`);
   fs.writeFileSync(path.join(state, 'daily-tasks.json'), JSON.stringify({ date: '2020-01-01', opencode: 99 }));

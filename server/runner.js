@@ -76,7 +76,11 @@ function snapshot(t) {
 function commitWorktree(t) {
   try {
     git(t.worktree, ['add', '-A']);
-    if (!git(t.worktree, ['status', '--porcelain'])) return { commit: null };
+    if (!git(t.worktree, ['status', '--porcelain'])) {
+      // Nothing left to commit, but an agent without a sandbox may have committed its work itself.
+      const head = git(t.worktree, ['rev-parse', 'HEAD']);
+      return { commit: head === t.base_commit ? null : head };
+    }
     git(t.worktree, ['-c', 'user.name=Grayt Bridge', '-c', 'user.email=grayt-bridge@localhost',
       'commit', '-q', '-m', `bridge: ${t.title}\n\nGrayt Bridge task ${t.id}`]);
     return { commit: git(t.worktree, ['rev-parse', 'HEAD']) };

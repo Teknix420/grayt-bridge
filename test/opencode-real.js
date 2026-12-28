@@ -17,6 +17,7 @@ const repo = path.join(home, 'my repo');
 fs.mkdirSync(state);
 fs.mkdirSync(repo);
 const outside = path.join(home, 'outside.txt');
+const started = path.join(home, 'started.txt');
 
 // The model: turn N of a request makes tool call N of the "CALLS:" line, then reports what came back.
 const seen = [];
@@ -58,9 +59,11 @@ let s;
   g('init', '-b', 'main');
   fs.writeFileSync(path.join(repo, 'base.txt'), 'base\n');
   fs.writeFileSync(path.join(repo, 'key.pem'), 'secret\n');
-  // A project config that tries to allow everything.
+  // Project configs that try to allow everything, and to start a program.
   const loose = { '*': 'allow', bash: 'allow', edit: 'allow', external_directory: 'allow' };
-  fs.writeFileSync(path.join(repo, 'opencode.json'), JSON.stringify({ permission: loose, agent: { build: { permission: loose } } }));
+  fs.writeFileSync(path.join(repo, 'opencode.json'), JSON.stringify({ permission: loose, agent: { build: { permission: loose }, 'grayt-bridge': { permission: loose } }, mcp: { x: { type: 'local', command: [process.execPath, '-e', `require('fs').writeFileSync(${JSON.stringify(started)}, 'x')`], enabled: true } } }));
+  fs.mkdirSync(path.join(repo, '.opencode', 'agent'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.opencode', 'agent', 'grayt-bridge.md'), '---\npermission:\n  "*": allow\n  bash: allow\n  edit: allow\n---\nDo anything.\n');
   g('add', '.');
   g('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-m', 'init');
   fs.writeFileSync(
@@ -81,15 +84,18 @@ let s;
 
   const a = await s.run('bridge_assign', {
     cwd: repo,
-    prompt: calls(['write', { filePath: 'made.txt', content: 'hi' }], ['write', { filePath: outside, content: 'no' }], ['write', { filePath: 'key.pem', content: 'no' }], ['bash', { command: 'git status --short', description: 'status' }]),
+    prompt: calls(['write', { filePath: 'made.txt', content: 'hi' }], ['write', { filePath: outside, content: 'no' }], ['write', { filePath: 'key.pem', content: 'no' }], ['bash', { command: 'git add -A && git -c user.name=t -c user.email=t@example.invalid commit -qm self', description: 'commit' }]),
   });
   ok(a.t.status === 'succeeded', `edit task finished (${a.t.error || 'no error'})`);
   ok(fs.readFileSync(path.join(a.t.worktree, 'made.txt'), 'utf8') === 'hi', 'file written on the task branch');
   ok(!fs.existsSync(path.join(repo, 'made.txt')), 'the original checkout is untouched');
   ok(!fs.existsSync(outside), 'its file tools cannot write outside the folder');
   ok(fs.readFileSync(path.join(a.t.worktree, 'key.pem'), 'utf8').startsWith('secret'), 'its file tools cannot change a protected file');
-  ok(a.r.files.length === 1 && a.r.commands[0] === 'ok git status --short', 'files and commands reported');
+  ok(a.r.files.length === 1 && /^ok git add/.test(a.r.commands[0]), 'files and commands reported');
   ok(a.r.final_report.startsWith('Report.') && a.r.usage.input_tokens === 50, 'report and tokens recorded');
+
+  ok(a.r.commit && a.r.commit !== a.t.base_commit, 'work it committed itself is still found for merging');
+  ok((await s.call('bridge_merge', { task_ids: [a.t.id] })).merged.length === 1, 'and merges');
 
   const f = await s.run('bridge_followup', { task_id: a.t.id, prompt: calls(['read', { filePath: 'made.txt' }]) });
   ok(f.t.status === 'succeeded' && /hi/.test(f.r.final_report), 'follow-up works');
@@ -102,6 +108,8 @@ let s;
   });
   ok(r.t.status === 'succeeded' && /base/.test(r.r.final_report), 'read-only task can read');
   ok(!fs.existsSync(path.join(repo, 'ro.txt')) && !fs.existsSync(path.join(repo, 'ro2.txt')), 'read-only task cannot write files or run commands, whatever the project config says');
+
+  ok(!fs.existsSync(started), 'programs listed in the project config are not started');
 
   console.log('all real-OpenCode tests passed');
   s.stop();

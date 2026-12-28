@@ -56,7 +56,9 @@ OpenCode (checked against 1.19.6):
 - It takes its working folder from the **`PWD` variable** before the process's real folder. Without
   setting `PWD` it edits whatever folder Claude Code was started in.
 - `--auto` is never used. The rules go on a dedicated agent passed in `OPENCODE_CONFIG_CONTENT`,
-  because a project's `opencode.json` can loosen the built-in agents. `--pure` keeps plugins out.
+  and `OPENCODE_DISABLE_PROJECT_CONFIG` keeps the project's config out: it could loosen even that
+  agent, or start MCP servers. `--pure` keeps plugins out.
+- It can commit its own work, so the runner compares the worktree's HEAD with the base commit.
 - The rules bind its file tools only. A shell command can still write anywhere, which is why edits
   need a worktree and the user's per-folder approval.
 

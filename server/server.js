@@ -1015,6 +1015,7 @@ const handlers = {
     const fcfg = S.loadConfig();
     const agent = A.get(parent.agent);
     if (!agent.resolve()) throw new Error(`${agent.label} is not installed on this PC any more.`);
+    if (!fs.existsSync(parent.cwd)) throw new Error(`The folder task ${parent.id} worked in is gone (cleaned up?): ${parent.cwd}. Start a new task instead.`);
     // The approval may have been withdrawn since the first task.
     const home = parent.repo || parent.cwd;
     unsandboxedGate(agent, S.folderRule(parent.approved_cwd || home, []), parent.approved_cwd || home, parent.sandbox);
@@ -1132,13 +1133,20 @@ const handlers = {
     const cfg = S.loadConfig();
     const have = A.installed();
     const agents = { installed: have, default_agent: cfg.default_agent || null };
-    const opencode = have.includes('opencode') ? { ...A.daily(cfg), model: A.modelFor(A.get('opencode'), null, cfg) } : null;
-    if (!have.includes('codex') && opencode) return { ...agents, can_start_tasks: opencode.left > 0, max_effort: cfg.max_effort || null, opencode };
+    let opencode = null;
+    if (have.includes('opencode')) {
+      const oc = A.get('opencode');
+      const model = A.modelFor(oc, null, cfg);
+      const d = A.daily(cfg);
+      opencode = { can_start_tasks: d.left > 0 || A.isFree(oc, model), ...d, model };
+    }
+    if (!have.includes('codex') && opencode) return { ...agents, can_start_tasks: opencode.can_start_tasks, max_effort: cfg.max_effort || null, opencode };
     const g = L.guard(cfg);
     return {
       ...agents,
-      ...(opencode ? { opencode, note: 'The figures below are for Codex.' } : {}),
-      can_start_tasks: g.allowed,
+      // For the default agent; each agent's own answer is beside it.
+      can_start_tasks: cfg.default_agent === 'opencode' && opencode ? opencode.can_start_tasks : g.allowed,
+      ...(opencode ? { opencode, codex_can_start_tasks: g.allowed, figures_below: 'Codex' } : {}),
       floor_percent: cfg.usage_floor_percent ?? 5,
       warn_percent: cfg.usage_warn_percent ?? 15,
       max_effort: cfg.max_effort || null,

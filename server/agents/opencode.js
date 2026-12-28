@@ -62,8 +62,9 @@ function permissions(t) {
   return { ...rules, edit };
 }
 
-// OpenCode merges this over the user's and the project's own config. The rules sit on a dedicated
-// agent, because a project's config may set looser rules on the built-in ones.
+// OpenCode merges this over the user's own config, with the rules on a dedicated agent. The project's
+// config is not loaded at all: it could loosen the rules, or start programs (MCP servers) by itself,
+// even in a read-only task.
 function env(t) {
   let base = {};
   try {
@@ -71,6 +72,7 @@ function env(t) {
   } catch {}
   return {
     PWD: t.cwd,
+    OPENCODE_DISABLE_PROJECT_CONFIG: '1',
     OPENCODE_CONFIG_CONTENT: JSON.stringify({
       ...base,
       share: 'disabled',
