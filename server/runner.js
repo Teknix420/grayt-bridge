@@ -338,6 +338,13 @@ async function main() {
     const attempts = [runCheck(t)];
     const retries = Math.max(0, Math.min(3, Number(t.check_retries ?? 1)));
     for (let i = 0; i < retries && !attempts[attempts.length - 1].passed && t.session_id; i++) {
+      // The check command may have added a plugin since the first start.
+      const agent = A.get(t.agent);
+      const problem = !agent.sandboxed && t.sandbox === 'read-only' && agent.readOnlyProblem(t.cwd);
+      if (problem) {
+        attempts[attempts.length - 1].output_tail += `\n[No automatic fix-up turn: ${problem}]`;
+        break;
+      }
       fs.copyFileSync(resultFile, path.join(dir, `result.attempt${i + 1}.md`));
       fs.rmSync(resultFile, { force: true });
       const last = attempts[attempts.length - 1];

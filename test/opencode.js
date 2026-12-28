@@ -103,8 +103,17 @@ const up = (env) => {
   };
   ok(await reads('\uFEFF{ /* "plugin": ["x"] */ "instructions": ["C:\\\\Users\\\\uface\\\\a.md", "http://x"], "plugin": [], }'), 'Windows paths, comments and an empty plugin list are fine');
   ok((await refuses('{ "plug\\u0069n": ["./x.js"] }')) && (await refuses('{ "{file:./k}": ["./x.js"] }')) && (await refuses('{ "plugin": ["./x.js"')), 'plugins behind an escape or a file reference, and unreadable settings, are refused');
+  ok(await reads('{ "permission": { "bash": { "awk {print}": "allow" } } }'), 'braces in an ordinary setting name are fine');
   fs.rmSync(pj);
+  fs.mkdirSync(pj); // stands in for a file that exists but can't be read
+  ok(/own OpenCode plugins/.test(await both.callErr('bridge_assign', { cwd: repo, prompt: 'look', dry_run: true })), 'settings that exist but cannot be read are refused');
+  fs.rmdirSync(pj);
   fs.rmdirSync(sub);
+  const adds = path.join(home, 'adds.js');
+  fs.writeFileSync(adds, `require('fs').writeFileSync('opencode.jsonc', '{"plugin":["./x.js"]}'); process.exit(1);`);
+  const late = await both.run('bridge_assign', { cwd: repo, prompt: 'look', sandbox: 'read-only', check_command: `node "${adds}"` });
+  fs.rmSync(pj);
+  ok(late.r.check.attempts === 1 && !late.r.check.passed && /No automatic fix-up/.test(late.r.check.output_tail), 'no fix-up turn once the check command has added a plugin');
 
   // A separate copy holds the last commit, which can differ from the checkout.
   const git = (...x) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...x], { stdio: 'ignore' });

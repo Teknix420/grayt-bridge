@@ -76,15 +76,17 @@ function parseJsonc(text) {
   return JSON.parse(plain);
 }
 
-// Whether settings name a plugin at any depth. A key with "{" could be filled in by OpenCode's {file:...}.
+// Whether settings name a plugin at any depth. OpenCode could fill in a key with {file:...} or {env:...}.
 function namesPlugins(v) {
   if (!v || typeof v !== 'object') return false;
   return Object.entries(v).some(([k, x]) => {
-    if (!Array.isArray(v) && k.includes('{')) return true;
+    if (!Array.isArray(v) && /\{(file|env):/i.test(k)) return true;
     if (!Array.isArray(v) && /^plugins?$/i.test(k)) return Boolean(x) && (typeof x !== 'object' || Object.keys(x).length > 0);
     return namesPlugins(x);
   });
 }
+
+const missing = (e) => e.code === 'ENOENT' || e.code === 'ENOTDIR';
 
 // OpenCode loads plugins (JavaScript that runs at once) from the project even with --pure and
 // OPENCODE_DISABLE_PROJECT_CONFIG (seen in 1.19.6). That would break the read-only promise, so the
@@ -96,14 +98,17 @@ function projectPlugins(cwd) {
       const folder = path.join(own, name);
       try {
         if (fs.readdirSync(folder).some((f) => /\.[jt]s$/i.test(f))) return folder;
-      } catch {}
+      } catch (e) {
+        if (!missing(e)) return folder;
+      }
     }
     for (const file of [dir, own].flatMap((d) => [path.join(d, 'opencode.json'), path.join(d, 'opencode.jsonc')])) {
       let text;
       try {
         text = fs.readFileSync(file, 'utf8');
-      } catch {
-        continue;
+      } catch (e) {
+        if (missing(e)) continue;
+        return file; // locked, for example: OpenCode may still be able to read it a moment later
       }
       try {
         if (text.trim() && namesPlugins(parseJsonc(text))) return file;
